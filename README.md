@@ -50,4 +50,4 @@ We welcome contributions of all kinds! To get started, check out our [GitHub Pro
 
 ---
 Licensed under the GPLv3 license.  
-Copyright (c) 2025 KaiFireborn, darius-it, MatejMinar-jpg
+Copyright (c) 2026 KaiFireborn, darius-it, MatejMinar-jpg
