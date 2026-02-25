@@ -59,7 +59,7 @@ fun EntriesScreen(
         })
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val cardWidth = 350.dp
+        val cardWidth = 360.dp
         val cardSpacing = 6.dp
         val totalWidth = maxWidth
         val columns = max(1, ((totalWidth + cardSpacing) / (cardWidth + cardSpacing)).toInt())
@@ -375,7 +375,8 @@ private fun EntryGrid(
                                 entry = entry,
                                 onEdit = { onEdit(entry.id) },
                                 onDelete = { onDelete(entry.id) },
-                                forManga = forManga
+                                forManga = forManga,
+                                cardWidth = cardWidth
                             )
                             Spacer(Modifier.width(cardSpacing))
                         }

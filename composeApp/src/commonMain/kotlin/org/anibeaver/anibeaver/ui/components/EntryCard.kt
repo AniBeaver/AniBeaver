@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.vinceglb.filekit.PlatformFile
@@ -147,7 +148,8 @@ fun EntryCard(
     entry: Entry,
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
-    forManga: Boolean = false
+    forManga: Boolean = false,
+    cardWidth: Dp = 380.dp
 ) {
     val name = entry.entryData.title.toString()
     val description = entry.entryData.description
@@ -165,7 +167,7 @@ fun EntryCard(
         Box(
             modifier = Modifier
                 .height(160.dp)
-                .width(380.dp)
+                .width(cardWidth)
         ) {
             BannerBackground(
                 art = entry.entryData.bannerArt,
