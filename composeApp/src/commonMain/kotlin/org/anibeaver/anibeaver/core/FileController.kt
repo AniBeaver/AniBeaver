@@ -59,15 +59,15 @@ object FileController {
             val os = System.getProperty("os.name").lowercase()
             when {
                 os.contains("win") -> {
-                    Runtime.getRuntime().exec("explorer.exe \"$folderPath\"")
+                    Runtime.getRuntime().exec(arrayOf("explorer.exe", folderPath))
                 }
 
                 os.contains("mac") -> {
-                    Runtime.getRuntime().exec("open \"$folderPath\"")
+                    Runtime.getRuntime().exec(arrayOf("open", folderPath))
                 }
 
                 else -> { // Linux and others
-                    Runtime.getRuntime().exec("xdg-open \"$folderPath\"")
+                    Runtime.getRuntime().exec(arrayOf("xdg-open", folderPath))
                 }
             }
         } catch (e: Exception) {
