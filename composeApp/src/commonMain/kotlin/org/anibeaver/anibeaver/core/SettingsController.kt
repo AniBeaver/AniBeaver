@@ -34,6 +34,7 @@ object SettingsController {
     private val filesDir = FileKit.filesDir
     private val settingsDir = filesDir / "settings"
     private val settingsFile = settingsDir / "settings.json"
+    private val defaultSettingsFile = settingsDir / "defaultSettings.json"
 
     private val json = Json {
         prettyPrint = true
@@ -47,8 +48,26 @@ object SettingsController {
         FileController.createDirectory(settingsDir)
     }
 
+    suspend fun writeDefaultSettingsFile() {
+        try {
+            createSettingsDir()
+            val defaultSettings = Settings()
+            val jsonString = json.encodeToString(Settings.serializer(), defaultSettings)
+            defaultSettingsFile.write(jsonString.toByteArray())
+            println("[SettingsController] Default settings file written successfully")
+        } catch (e: Exception) {
+            println("[SettingsController] Failed to write default settings file: ${e.message}")
+            e.printStackTrace()
+        }
+    }
+
     suspend fun loadSettings() {
         try {
+            // Ensure default settings file exists
+            if (!defaultSettingsFile.exists()) {
+                writeDefaultSettingsFile()
+            }
+
             if (!settingsFile.exists()) {
                 // Create default settings file
                 saveSettings()
@@ -88,6 +107,12 @@ object SettingsController {
         CoroutineScope(Dispatchers.IO).launch {
             saveSettings()
         }
+    }
+
+    suspend fun resetToDefaults() {
+        settings = Settings()
+        saveSettings()
+        println("[SettingsController] Settings reset to defaults")
     }
 
     fun getBackupIntervalMinutes(): Int = settings.backupIntervalMinutes

@@ -151,10 +151,26 @@ fun SettingsScreen(
             }) {
                 Text("Open Data Folder")
             }
+
+            Button(onClick = {
+                showConfirmation(
+                    message = "Reset all settings to default values?\n\nThis cannot be undone!",
+                    onAccept = {
+                        coroutineScope.launch {
+                            SettingsController.resetToDefaults()
+                            backupInterval = SettingsController.settings.backupIntervalMinutes
+                            maxBackups = SettingsController.settings.maxBackupsToKeep
+                            ratingColors = SettingsController.settings.ratingColors
+                            showAlert("Settings reset to defaults!")
+                        }
+                    }
+                )
+            }) {
+                Text("Reset Settings")
+            }
         }
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Auto Backup
         Card {
             Row(
                 Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
