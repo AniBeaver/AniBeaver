@@ -53,8 +53,8 @@ fun showConfirmation(
     message: String,
     onAccept: () -> Unit,
     onDiscard: () -> Unit = {},
-    acceptText: String = "Accept",
-    cancelText: String = "Discard"
+    acceptText: String = "Yes",
+    cancelText: String = "No"
 ) {
     DialogState.showConfirmation(message, onAccept, onDiscard, acceptText, cancelText)
 }
