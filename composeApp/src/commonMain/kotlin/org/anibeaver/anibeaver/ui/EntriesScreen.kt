@@ -180,10 +180,14 @@ fun EntriesScreen(
             )
 
             FilterPopup(
-                show = showFilter, onDismiss = { showFilter = false }, onConfirm = { data ->
+                show = showFilter,
+                onDismiss = { showFilter = false },
+                onConfirm = { data ->
                     filterState.onFilterChange(data)
                     showFilter = false
-                }, initialFilter = filterState.filterData
+                },
+                initialFilter = filterState.filterData,
+                forManga = forManga
             )
             NewTagPopup(
                 show = showNewTagPopupFromManage,

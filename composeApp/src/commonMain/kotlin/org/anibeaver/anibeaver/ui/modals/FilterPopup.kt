@@ -52,6 +52,7 @@ fun FilterPopup(
     onDismiss: () -> Unit,
     onConfirm: (FilterData) -> Unit,
     initialFilter: FilterData? = null,
+    forManga: Boolean = false
 ) {
     if (!show) return
 
@@ -185,7 +186,9 @@ fun FilterPopup(
                         1 -> TagCheckboxRow(
                             allTags = allTags,
                             selectedTagIds = state.selectedTagIds,
-                            onChange = { state = state.copy(selectedTagIds = it) })
+                            onChange = { state = state.copy(selectedTagIds = it) },
+                            forManga = forManga
+                        )
                     }
                 }
             }
@@ -404,14 +407,26 @@ private fun TagCheckboxSection( //TODO: could also be a SectionWithCheckAll, ref
 private fun TagCheckboxRow(
     allTags: List<org.anibeaver.anibeaver.core.datastructures.Tag>,
     selectedTagIds: List<Int>,
-    onChange: (List<Int>) -> Unit
+    onChange: (List<Int>) -> Unit,
+    forManga: Boolean = false
 ) {
     val genres = allTags.filter { it.type == TagType.GENRE }
     val studios = allTags.filter { it.type == TagType.STUDIO }
-    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+    val authors = allTags.filter { it.type == TagType.AUTHOR }
+
+    val scrollState = rememberScrollState()
+    Column(
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+        modifier = Modifier.fillMaxSize().verticalScroll(scrollState)
+    ) {
         TagCheckboxSection("Genres", genres, selectedTagIds, onChange)
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-        TagCheckboxSection("Studios", studios, selectedTagIds, onChange)
+
+        if (forManga) {
+            TagCheckboxSection("Authors", authors, selectedTagIds, onChange)
+        } else {
+            TagCheckboxSection("Studios", studios, selectedTagIds, onChange)
+        }
     }
 }
 
