@@ -3,6 +3,8 @@ package org.anibeaver.anibeaver.ui
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -10,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import kotlinx.coroutines.launch
+import org.anibeaver.anibeaver.core.DEFAULT_TIER_LABELS
 import org.anibeaver.anibeaver.core.FileController
 import org.anibeaver.anibeaver.core.ImageController
 import org.anibeaver.anibeaver.core.Settings
@@ -30,12 +33,16 @@ fun SettingsScreen(
 
     var backupInterval by remember { mutableStateOf(currentSettings.backupIntervalMinutes) }
     var maxBackups by remember { mutableStateOf(currentSettings.maxBackupsToKeep) }
+    var useTiers by remember { mutableStateOf(currentSettings.useTiers) }
     var ratingColors by remember { mutableStateOf(currentSettings.ratingColors) }
+    var ratingAliases by remember { mutableStateOf(currentSettings.ratingAliases) }
 
     LaunchedEffect(currentSettings) {
         backupInterval = currentSettings.backupIntervalMinutes
         maxBackups = currentSettings.maxBackupsToKeep
+        useTiers = currentSettings.useTiers
         ratingColors = currentSettings.ratingColors
+        ratingAliases = currentSettings.ratingAliases
     }
 
     fun updateSettings() {
@@ -43,7 +50,9 @@ fun SettingsScreen(
             Settings(
                 backupIntervalMinutes = backupInterval,
                 maxBackupsToKeep = maxBackups,
-                ratingColors = ratingColors
+                useTiers = useTiers,
+                ratingColors = ratingColors,
+                ratingAliases = ratingAliases
             )
         )
     }
@@ -53,7 +62,6 @@ fun SettingsScreen(
 
         Spacer(modifier = Modifier.height(8.dp))
 
-        // Data Management
         Row(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -160,7 +168,9 @@ fun SettingsScreen(
                             SettingsController.resetToDefaults()
                             backupInterval = SettingsController.settings.backupIntervalMinutes
                             maxBackups = SettingsController.settings.maxBackupsToKeep
+                            useTiers = SettingsController.settings.useTiers
                             ratingColors = SettingsController.settings.ratingColors
+                            ratingAliases = SettingsController.settings.ratingAliases
                             showAlert("Settings reset to defaults!")
                         }
                     }
@@ -236,7 +246,22 @@ fun SettingsScreen(
                 modifier = Modifier.padding(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("Rating Colors", style = Typography.titleMedium)
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text("Rating Colors", style = Typography.titleMedium)
+                    Spacer(Modifier.width(16.dp))
+                    Checkbox(
+                        checked = useTiers,
+                        onCheckedChange = {
+                            useTiers = it
+                            updateSettings()
+                        }
+                    )
+                    Text("Use Tiers!")
+                }
+
 
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(16.dp)
@@ -244,18 +269,12 @@ fun SettingsScreen(
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        listOf(
-                            10 to "10",
-                            9 to "9.1-10",
-                            8 to "8.1-9",
-                            7 to "7.1-8",
-                            6 to "6.1-7",
-                            5 to "5.1-6"
-                        ).forEach { (rating, label) ->
+                        listOf(10, 9, 8, 7, 6, 5).forEach { rating ->
+                            val label = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.width(170.dp)
+                                modifier = Modifier.width(if (useTiers) 360.dp else 170.dp)
                             ) {
                                 Text(label, modifier = Modifier.width(60.dp))
                                 ColorPicker(
@@ -267,6 +286,21 @@ fun SettingsScreen(
                                     },
                                     modifier = Modifier.width(100.dp)
                                 )
+                                if (useTiers) {
+                                    val defaultLabel = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
+                                    val placeholder = if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
+
+                                    OutlinedTextField(
+                                        value = ratingAliases[rating] ?: "",
+                                        onValueChange = { newAlias ->
+                                            ratingAliases = ratingAliases + (rating to newAlias)
+                                            updateSettings()
+                                        },
+                                        singleLine = true,
+                                        label = { Text(placeholder) },
+                                        modifier = Modifier.width(180.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -274,18 +308,12 @@ fun SettingsScreen(
                     Column(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        listOf(
-                            4 to "4.1-5",
-                            3 to "3.1-4",
-                            2 to "2.1-3",
-                            1 to "1.1-2",
-                            0 to "0.1-1",
-                            -1 to "No rating"
-                        ).forEach { (rating, label) ->
+                        listOf(4, 3, 2, 1, 0, -1).forEach { rating ->
+                            val label = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.width(170.dp)
+                                modifier = Modifier.width(if (useTiers) 360.dp else 170.dp)
                             ) {
                                 Text(label, modifier = Modifier.width(60.dp))
                                 ColorPicker(
@@ -297,6 +325,21 @@ fun SettingsScreen(
                                     },
                                     modifier = Modifier.width(100.dp)
                                 )
+                                if (useTiers) {
+                                    val defaultLabel = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
+                                    val placeholder = if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
+
+                                    OutlinedTextField(
+                                        value = ratingAliases[rating] ?: "",
+                                        onValueChange = { newAlias ->
+                                            ratingAliases = ratingAliases + (rating to newAlias)
+                                            updateSettings()
+                                        },
+                                        singleLine = true,
+                                        label = { Text(placeholder) },
+                                        modifier = Modifier.width(180.dp)
+                                    )
+                                }
                             }
                         }
                     }

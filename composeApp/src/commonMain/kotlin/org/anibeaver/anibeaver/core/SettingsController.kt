@@ -10,10 +10,27 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
+// Centralized tier labels used in settings UI and as default aliases
+val DEFAULT_TIER_LABELS = mapOf(
+    10 to "10",
+    9 to "9.0-9.9",
+    8 to "8.0-8.9",
+    7 to "7.0-7.9",
+    6 to "6.0-6.9",
+    5 to "5.0-5.9",
+    4 to "4.0-4.9",
+    3 to "3.0-3.9",
+    2 to "2.0-2.9",
+    1 to "1.0-1.9",
+    0 to "0.1-0.9",
+    -1 to "No rating"
+)
+
 @Serializable
 data class Settings(
     val backupIntervalMinutes: Int = 8,
     val maxBackupsToKeep: Int = 6,
+    val useTiers: Boolean = false,
     val ratingColors: Map<Int, String> = mapOf(
         10 to "ffff00",
         9 to "e6bb00",
@@ -27,7 +44,8 @@ data class Settings(
         1 to "87CEEB",
         0 to "660066",
         -1 to "FFFFFF"
-    )
+    ),
+    val ratingAliases: Map<Int, String> = emptyMap()
 )
 
 object SettingsController {
@@ -77,16 +95,20 @@ object SettingsController {
             val jsonString = settingsFile.readBytes().decodeToString()
             val loadedSettings = json.decodeFromString(Settings.serializer(), jsonString)
 
-            // Merge loaded settings with defaults to ensure all keys are present
             val defaultRatingColors = Settings().ratingColors
             val mergedRatingColors = defaultRatingColors + loadedSettings.ratingColors
 
-            settings = loadedSettings.copy(ratingColors = mergedRatingColors)
+            val defaultRatingAliases = Settings().ratingAliases
+            val mergedRatingAliases = defaultRatingAliases + loadedSettings.ratingAliases
+
+            settings = loadedSettings.copy(
+                ratingColors = mergedRatingColors,
+                ratingAliases = mergedRatingAliases
+            )
             println("[SettingsController] Settings loaded successfully")
         } catch (e: Exception) {
             println("[SettingsController] Failed to load settings: ${e.message}")
             e.printStackTrace()
-            // Keep default settings
         }
     }
 

@@ -19,7 +19,9 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.AutofillController
+import org.anibeaver.anibeaver.core.DEFAULT_TIER_LABELS
 import org.anibeaver.anibeaver.core.ImageController
+import org.anibeaver.anibeaver.core.SettingsController
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.ui.ImageInput
@@ -282,13 +284,48 @@ fun EditEntryPopup(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                FloatPicker(
-                                    value = rating,
-                                    onValueChange = { rating = it },
-                                    label = if (status == Status.Planning) "Priority" else "Rating",
-                                    modifier = Modifier.weight(1f),
-                                    highlightIfEmpty = true
-                                )
+                                val useTiers = SettingsController.settings.useTiers
+                                val ratingAliases = SettingsController.settings.ratingAliases
+
+                                if (useTiers) {
+                                    val tierKeys = listOf(10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1)
+                                    val tierOptions = tierKeys.map { tier ->
+                                        val customAlias = ratingAliases[tier]?.takeIf { it.isNotBlank() }
+                                        if (customAlias != null) {
+                                            customAlias
+                                        } else {
+                                            val defaultLabel = DEFAULT_TIER_LABELS[tier] ?: tier.toString()
+                                            if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
+                                        }
+                                    }
+                                    val tierValues = listOf(10f, 9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f, 3.0f, 2.0f, 1.0f, 0.0f, -1.0f)
+
+                                    val currentTierIndex = tierValues.indexOfFirst {
+                                        (rating ?: 0f) >= it
+                                    }.coerceAtLeast(0)
+
+                                    SimpleDropdown(
+                                        options = tierOptions,
+                                        selectedOption = tierOptions.getOrNull(currentTierIndex) ?: tierOptions.firstOrNull() ?: "",
+                                        onOptionSelected = { selected ->
+                                            val tierIndex = tierOptions.indexOf(selected)
+                                            if (tierIndex >= 0) {
+                                                rating = tierValues[tierIndex]
+                                            }
+                                        },
+                                        label = if (status == Status.Planning) "Priority" else "Rating",
+                                        modifier = Modifier.weight(1f),
+                                        highlightIfEmpty = rating == null || rating == 0f
+                                    )
+                                } else {
+                                    FloatPicker(
+                                        value = rating,
+                                        onValueChange = { rating = it },
+                                        label = if (status == Status.Planning) "Priority" else "Rating",
+                                        modifier = Modifier.weight(1f),
+                                        highlightIfEmpty = true
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(16.dp))
                                 Button(onClick = onManageAutofillClicked, modifier = Modifier.weight(1f)) {
                                     Text("Manage AL Autofill")

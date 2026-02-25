@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.coil.AsyncImage
+import org.anibeaver.anibeaver.core.DEFAULT_TIER_LABELS
 import org.anibeaver.anibeaver.core.ImageController
 import org.anibeaver.anibeaver.core.SettingsController
 import org.anibeaver.anibeaver.core.TagsController
@@ -36,30 +37,45 @@ fun RatingText(
     modifier: Modifier = Modifier,
     fontSize: androidx.compose.ui.unit.TextUnit = 18.sp
 ) {
-    val ratingText = if (rating > 0f) {
-        val rounded = (round(rating * 10f) / 10f)
-        if (rounded % 1f == 0f) "${rounded.toInt()}.0" else rounded.toString()
-    } else "-"
+    val settings = SettingsController.settings
+    val useTiers = settings.useTiers
+    val ratingAliases = settings.ratingAliases
+    val ratingColors = settings.ratingColors
 
-    val ratingColors = SettingsController.settings.ratingColors
-
-    val ratingColor = when {
-        rating >= 10f -> parseHexColor(ratingColors[10] ?: "ffff00")
-        rating >= 9f -> parseHexColor(ratingColors[9] ?: "e6bb00")
-        rating >= 8f -> parseHexColor(ratingColors[8] ?: "99ff33")
-        rating >= 7f -> parseHexColor(ratingColors[7] ?: "3bdb3b")
-        rating >= 6f -> parseHexColor(ratingColors[6] ?: "069c06")
-        rating >= 5f -> parseHexColor(ratingColors[5] ?: "008B8B")
-        rating >= 4f -> parseHexColor(ratingColors[4] ?: "4682B4")
-        rating >= 3f -> parseHexColor(ratingColors[3] ?: "4169E1")
-        rating >= 2f -> parseHexColor(ratingColors[2] ?: "1E90FF")
-        rating >= 1f -> parseHexColor(ratingColors[1] ?: "87CEEB")
-        rating > 0f -> parseHexColor(ratingColors[0] ?: "660066")
-        else -> parseHexColor(ratingColors[-1] ?: "FFFFFF")
+    val tierKey = when {
+        rating >= 10f -> 10
+        rating >= 9f -> 9
+        rating >= 8f -> 8
+        rating >= 7f -> 7
+        rating >= 6f -> 6
+        rating >= 5f -> 5
+        rating >= 4f -> 4
+        rating >= 3f -> 3
+        rating >= 2f -> 2
+        rating >= 1f -> 1
+        rating > 0f -> 0
+        else -> -1
     }
 
+    val ratingText = if (useTiers) {
+        val customAlias = ratingAliases[tierKey]?.takeIf { it.isNotBlank() }
+        if (customAlias != null) {
+            customAlias
+        } else {
+            val defaultLabel = DEFAULT_TIER_LABELS[tierKey] ?: "-"
+            if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
+        }
+    } else {
+        if (rating > 0f) {
+            val rounded = (round(rating * 10f) / 10f)
+            if (rounded % 1f == 0f) "${rounded.toInt()}.0" else rounded.toString()
+        } else "-"
+    }
+
+    val ratingColor = parseHexColor(ratingColors[tierKey] ?: "FFFFFF")
+
     Text(
-        "$ratingText★",
+        if (useTiers) ratingText else "$ratingText★",
         fontSize = fontSize,
         color = ratingColor,
         modifier = modifier
