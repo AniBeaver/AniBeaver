@@ -15,6 +15,8 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.AutofillController
 import org.anibeaver.anibeaver.core.ImageController
@@ -173,7 +175,7 @@ fun EditEntryPopup(
             onConfirm = { selection ->
                 showAutofillPopup = false
                 selection?.let {
-                    coroutineScope.launch {
+                    CoroutineScope(Dispatchers.IO).launch {
                         applyAutofillSelection(it)
                     }
                 }
