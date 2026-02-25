@@ -79,7 +79,7 @@ class AppViewModel(
                     rating = entry.rating,
                     status = Status.fromId(entry.status) ?: EntryData().status,
                     releasingEvery = ReleaseSchedule.fromId(entry.releasingEvery) ?: EntryData().releasingEvery,
-                    tagIds = relation?.tagsByType(TagType.GENRE)?.map { it.id } ?: emptyList(),
+                    tagIds = emptyList(),
                     coverArt = Art(source = entry.coverArtSource, localPath = entry.coverArtLocalPath),
                     bannerArt = Art(source = entry.bannerArtSource, localPath = entry.bannerArtLocalPath),
                     episodesTotal = entry.episodesTotal,

@@ -104,10 +104,12 @@ private fun TagList(tagType: TagType, viewModel: AnimeViewModel) {
                 tagName = tag.name,
                 onTagNameChange = { name ->
                     TagsController.updateTag(tag.id, name, tag.color, tag.type)
+                    viewModel.updateTag(tag.id, name, tag.color, tag.type)
                 },
                 tagHex = tag.color,
                 onTagHexChange = { hex ->
                     TagsController.updateTag(tag.id, tag.name, hex, tag.type)
+                    viewModel.updateTag(tag.id, tag.name, hex, tag.type)
                 },
                 tagType = tag.type,
                 onTagTypeChange = { newType ->

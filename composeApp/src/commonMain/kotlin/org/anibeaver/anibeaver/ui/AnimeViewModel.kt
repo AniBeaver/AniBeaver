@@ -221,6 +221,19 @@ class AnimeViewModel(
         }
     }
 
+    fun updateTag(tagId: Int, name: String, color: String, type: TagType) {
+        viewModelScope.launch {
+            tagDao.upsertTag(
+                TagEntity(
+                    id = tagId,
+                    name = name,
+                    color = color,
+                    type = type
+                )
+            )
+        }
+    }
+
     fun deleteAllEntries() {
         viewModelScope.launch {
             animeDao.deleteAll()
