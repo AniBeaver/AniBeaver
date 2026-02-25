@@ -13,6 +13,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.github.skydoves.colorpicker.compose.ColorEnvelope
 import com.github.skydoves.colorpicker.compose.HsvColorPicker
+import com.github.skydoves.colorpicker.compose.BrightnessSlider
+import com.github.skydoves.colorpicker.compose.AlphaSlider
 import com.github.skydoves.colorpicker.compose.rememberColorPickerController
 
 @Composable
@@ -64,23 +66,39 @@ fun ColorPickerPopup(
                 verticalArrangement = Arrangement.spacedBy(16.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                // Circular HSV color picker
                 HsvColorPicker(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(300.dp)
+                        .height(250.dp)
                         .padding(10.dp),
                     controller = controller,
                     onColorChanged = { colorEnvelope: ColorEnvelope ->
-                        // Update color immediately
                         currentColor = colorEnvelope.color
-                        // Normalize hex code from picker
                         var hex = colorEnvelope.hexCode.removePrefix("#").uppercase()
-                        // Ensure it's 6 digits
                         if (hex.length == 3) {
                             hex = hex.map { "$it$it" }.joinToString("")
                         }
                         hexInput = hex.take(6)
                     }
+                )
+
+                // Alpha slider
+                AlphaSlider(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(35.dp)
+                        .padding(horizontal = 10.dp),
+                    controller = controller
+                )
+
+                // Brightness slider
+                BrightnessSlider(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(35.dp)
+                        .padding(horizontal = 10.dp),
+                    controller = controller
                 )
 
                 Row(
