@@ -37,7 +37,8 @@ class Entry internal constructor(
             entryData.type == EntryType.Manga || selectedStudioTags.isEmpty() || selectedStudioTags.any { it in entryData.studioIds }
         val authorMatch =
             entryData.type == EntryType.Anime || selectedAuthorTags.isEmpty() || selectedAuthorTags.any { it in entryData.authorIds }
-        val genreMatch = selectedGenreTags.isEmpty() || selectedGenreTags.any { it in entryData.genreIds || it in entryData.tagIds }
+        val genreMatch =
+            selectedGenreTags.isEmpty() || selectedGenreTags.any { it in entryData.genreIds || it in entryData.tagIds }
 
         return !(!studioMatch || !authorMatch || !genreMatch)
     }

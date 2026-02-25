@@ -22,9 +22,11 @@ private fun getAppDataDirectory(): File {
             val appData = System.getenv("APPDATA") ?: "$userHome\\AppData\\Roaming"
             File(appData, "AniBeaver")
         }
+
         os.contains("mac") -> {
             File(userHome, "Library/Application Support/AniBeaver")
         }
+
         else -> {
             File(userHome, ".anibeaver")
         }

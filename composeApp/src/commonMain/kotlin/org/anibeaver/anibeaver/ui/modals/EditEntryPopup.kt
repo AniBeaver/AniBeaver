@@ -18,11 +18,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import org.anibeaver.anibeaver.core.AutofillController
-import org.anibeaver.anibeaver.core.DEFAULT_TIER_LABELS
-import org.anibeaver.anibeaver.core.ImageController
-import org.anibeaver.anibeaver.core.SettingsController
-import org.anibeaver.anibeaver.core.TagsController
+import org.anibeaver.anibeaver.core.*
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.ui.ImageInput
 import org.anibeaver.anibeaver.ui.components.basic.FloatPicker
@@ -48,7 +44,11 @@ fun EditEntryPopup(
     var releaseYear by remember(show) { mutableStateOf(initialValues?.releaseYear ?: "2010") }
     var studioIds by remember(show) { mutableStateOf(initialValues?.studioIds ?: emptyList()) }
     var authorIds by remember(show) { mutableStateOf(initialValues?.authorIds ?: emptyList()) }
-    var genreIds by remember(show) { mutableStateOf((initialValues?.genreIds ?: emptyList()) + (initialValues?.tagIds ?: emptyList())) }
+    var genreIds by remember(show) {
+        mutableStateOf(
+            (initialValues?.genreIds ?: emptyList()) + (initialValues?.tagIds ?: emptyList())
+        )
+    }
     var description by remember(show) { mutableStateOf(initialValues?.description ?: "") }
     var rating by remember(show) { mutableStateOf<Float?>(initialValues?.rating?.takeIf { it > 0f }) }
     var status by remember(show) { mutableStateOf(initialValues?.status ?: Status.Planning) }
@@ -118,6 +118,7 @@ fun EditEntryPopup(
             TagType.GENRE -> if (tagId !in genreIds) {
                 genreIds = genreIds + tagId
             }
+
             TagType.STUDIO -> if (tagId !in studioIds) studioIds = studioIds + tagId
             TagType.AUTHOR -> if (tagId !in authorIds) authorIds = authorIds + tagId
         }
@@ -298,7 +299,8 @@ fun EditEntryPopup(
                                             if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
                                         }
                                     }
-                                    val tierValues = listOf(10f, 9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f, 3.0f, 2.0f, 1.0f, 0.0f, -1.0f)
+                                    val tierValues =
+                                        listOf(10f, 9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f, 3.0f, 2.0f, 1.0f, 0.0f, -1.0f)
 
                                     val currentTierIndex = tierValues.indexOfFirst {
                                         (rating ?: 0f) >= it
@@ -306,7 +308,8 @@ fun EditEntryPopup(
 
                                     SimpleDropdown(
                                         options = tierOptions,
-                                        selectedOption = tierOptions.getOrNull(currentTierIndex) ?: tierOptions.firstOrNull() ?: "",
+                                        selectedOption = tierOptions.getOrNull(currentTierIndex)
+                                            ?: tierOptions.firstOrNull() ?: "",
                                         onOptionSelected = { selected ->
                                             val tierIndex = tierOptions.indexOf(selected)
                                             if (tierIndex >= 0) {

@@ -64,7 +64,8 @@ val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
         }
 
         // Step 2: Create new table without customTagIds
-        connection.prepare("""
+        connection.prepare(
+            """
             CREATE TABLE IF NOT EXISTS AnimeEntryEntity_new (
                 id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
                 animeName TEXT NOT NULL,
@@ -85,17 +86,20 @@ val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
                 rewatches INTEGER NOT NULL,
                 type INTEGER NOT NULL
             )
-        """.trimIndent()).use { it.step() }
+        """.trimIndent()
+        ).use { it.step() }
 
         // Step 3: Copy data, merging customTagIds into genreTagIds
-        connection.prepare("""
+        connection.prepare(
+            """
             INSERT INTO AnimeEntryEntity_new 
             SELECT id, animeName, releaseYear, description, rating, status, releasingEvery,
                    coverArtSource, coverArtLocalPath, bannerArtSource, bannerArtLocalPath,
                    studioTagIds, authorTagIds, genreTagIds,
                    episodesTotal, episodesProgress, rewatches, type
             FROM AnimeEntryEntity
-        """.trimIndent()).use { it.step() }
+        """.trimIndent()
+        ).use { it.step() }
 
         // Step 4: Drop old table
         connection.prepare("DROP TABLE AnimeEntryEntity").use { it.step() }

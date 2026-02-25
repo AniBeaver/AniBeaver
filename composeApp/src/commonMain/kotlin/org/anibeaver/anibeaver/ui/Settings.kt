@@ -1,22 +1,14 @@
 package org.anibeaver.anibeaver.ui
 
 import androidx.compose.foundation.layout.*
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.Checkbox
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Text
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import kotlinx.coroutines.launch
-import org.anibeaver.anibeaver.core.DEFAULT_TIER_LABELS
-import org.anibeaver.anibeaver.core.FileController
-import org.anibeaver.anibeaver.core.ImageController
-import org.anibeaver.anibeaver.core.Settings
-import org.anibeaver.anibeaver.core.SettingsController
+import org.anibeaver.anibeaver.core.*
 import org.anibeaver.anibeaver.ui.components.ColorPicker
 import org.anibeaver.anibeaver.ui.components.basic.IntPicker
 import org.anibeaver.anibeaver.ui.components.showAlert
@@ -288,7 +280,8 @@ fun SettingsScreen(
                                 )
                                 if (useTiers) {
                                     val defaultLabel = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
-                                    val placeholder = if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
+                                    val placeholder =
+                                        if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
 
                                     OutlinedTextField(
                                         value = ratingAliases[rating] ?: "",
@@ -327,7 +320,8 @@ fun SettingsScreen(
                                 )
                                 if (useTiers) {
                                     val defaultLabel = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
-                                    val placeholder = if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
+                                    val placeholder =
+                                        if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
 
                                     OutlinedTextField(
                                         value = ratingAliases[rating] ?: "",

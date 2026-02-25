@@ -332,11 +332,11 @@ class AnimeViewModel(
                 EntryData(
                     title = entry.animeName,
                     releaseYear = entry.releaseYear,
-                    studioIds = relation?.tagsByType(org.anibeaver.anibeaver.core.datastructures.TagType.STUDIO)
+                    studioIds = relation?.tagsByType(TagType.STUDIO)
                         ?.map { it.id } ?: emptyList(),
-                    authorIds = relation?.tagsByType(org.anibeaver.anibeaver.core.datastructures.TagType.AUTHOR)
+                    authorIds = relation?.tagsByType(TagType.AUTHOR)
                         ?.map { it.id } ?: emptyList(),
-                    genreIds = relation?.tagsByType(org.anibeaver.anibeaver.core.datastructures.TagType.GENRE)
+                    genreIds = relation?.tagsByType(TagType.GENRE)
                         ?.map { it.id } ?: emptyList(),
                     description = entry.description,
                     rating = entry.rating,
