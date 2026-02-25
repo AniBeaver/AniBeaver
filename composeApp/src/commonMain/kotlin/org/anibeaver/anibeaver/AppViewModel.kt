@@ -66,6 +66,7 @@ class AppViewModel(
                     isPriority = it.isPriority
                 )
             }
+
             entryController.addEntry(
                 entry.id,
                 EntryData(

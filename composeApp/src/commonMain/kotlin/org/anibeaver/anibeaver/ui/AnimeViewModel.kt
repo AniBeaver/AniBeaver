@@ -85,7 +85,6 @@ class AnimeViewModel(
 
     fun upsertAnimeEntry(entryId: Int?, entryData: EntryData) {
         viewModelScope.launch {
-            // Ensure all tags exist in the database first
             val allTagIds = entryData.tagIds + entryData.studioIds + entryData.authorIds + entryData.genreIds
             val tagsToUpsert = allTagIds.mapNotNull { tagId ->
                 TagsController.tags.firstOrNull { it.id == tagId }?.let { tag ->
@@ -216,6 +215,15 @@ class AnimeViewModel(
                         }
                     )
                     animeDao.upsert(updatedEntry)
+
+                    tagDao.clearEntryTags(entry.id)
+                    val tagLinks = sequence {
+                        updatedEntry.customTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
+                        updatedEntry.studioTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
+                        updatedEntry.authorTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
+                        updatedEntry.genreTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
+                    }.toList()
+                    tagDao.upsertEntryTags(tagLinks)
                 }
             }
         }

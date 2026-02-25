@@ -154,9 +154,9 @@ fun AutofillPopup(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.Start
             ) {
-                Text("Add any number of references here (e.g a single series or all seasons of a series) to automatically extract (common) data and fill in the selected entry inputs. The radio button selects the priority series.")
+                Text("Add any number of references here (e.g a single series or all seasons of a series) to automatically extract (common) data and fill in the selected entry inputs. The radio button selects the priority series.");
 
-                val referenceRowsModifier = if (references.size >= 5) {
+               val referenceRowsModifier = if (references.size >= 5) {
                     Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState())
                 } else {
                     Modifier.fillMaxWidth()

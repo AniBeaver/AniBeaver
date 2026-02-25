@@ -5,8 +5,29 @@ import androidx.room.RoomDatabase
 import java.io.File
 
 fun getDatabaseBuilder(): RoomDatabase.Builder<AppDatabase> {
-    val dbFile = File(System.getProperty("java.io.tmpdir"), "anibeaver.db")
+    val appDataDir = getAppDataDirectory()
+    val dbFile = File(appDataDir, "anibeaver.db")
+    dbFile.parentFile?.mkdirs()
     return Room.databaseBuilder<AppDatabase>(
         name = dbFile.absolutePath,
     )
 }
+
+private fun getAppDataDirectory(): File {
+    val os = System.getProperty("os.name").lowercase()
+    val userHome = System.getProperty("user.home")
+
+    return when {
+        os.contains("win") -> {
+            val appData = System.getenv("APPDATA") ?: "$userHome\\AppData\\Roaming"
+            File(appData, "AniBeaver")
+        }
+        os.contains("mac") -> {
+            File(userHome, "Library/Application Support/AniBeaver")
+        }
+        else -> {
+            File(userHome, ".anibeaver")
+        }
+    }
+}
+
