@@ -22,7 +22,7 @@ fun NewTagPopup(
     onConfirm: (String, String, TagType) -> Unit,
     initialTagName: String = "",
     initialHex: String = "#ffffff",
-    initialType: TagType = TagType.CUSTOM
+    initialType: TagType = TagType.GENRE
 ) {
     var tagName by remember { mutableStateOf(initialTagName) }
     var tagHex by remember { mutableStateOf(initialHex.ifBlank { "#FFFFFF" }) }

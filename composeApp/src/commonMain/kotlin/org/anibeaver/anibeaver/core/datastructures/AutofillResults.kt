@@ -6,7 +6,6 @@ data class AutofillResultSelection(
     val studios: List<String>,
     val author: List<String>,
     val genres: List<String>,
-    val tags: List<String>,
     val cover: String?,
     val banner: String?,
     val airingSchedule: ReleaseSchedule,

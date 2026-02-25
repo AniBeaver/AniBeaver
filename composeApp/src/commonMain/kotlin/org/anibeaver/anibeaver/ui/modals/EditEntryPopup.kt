@@ -44,16 +44,15 @@ fun EditEntryPopup(
     var releaseYear by remember(show) { mutableStateOf(initialValues?.releaseYear ?: "2010") }
     var studioIds by remember(show) { mutableStateOf(initialValues?.studioIds ?: emptyList()) }
     var authorIds by remember(show) { mutableStateOf(initialValues?.authorIds ?: emptyList()) }
-    var genreIds by remember(show) { mutableStateOf(initialValues?.genreIds ?: emptyList()) }
+    var genreIds by remember(show) { mutableStateOf((initialValues?.genreIds ?: emptyList()) + (initialValues?.tagIds ?: emptyList())) }
     var description by remember(show) { mutableStateOf(initialValues?.description ?: "") }
     var rating by remember(show) { mutableStateOf<Float?>(initialValues?.rating?.takeIf { it > 0f }) }
     var status by remember(show) { mutableStateOf(initialValues?.status ?: Status.Planning) }
     var statusHasBeenChanged by remember(show) { mutableStateOf(initialValues?.status != null && initialValues.status != Status.Planning) }
     var releasingEvery by remember(show) { mutableStateOf(initialValues?.releasingEvery ?: ReleaseSchedule.Monday) }
-    var tagsIds by remember(show) { mutableStateOf(initialValues?.tagIds ?: emptyList()) }
     var references by remember(show) { mutableStateOf(initialValues?.references ?: emptyList()) }
     var showNewTagPopup by remember(show) { mutableStateOf(false) }
-    var newTagInitialType by remember(show) { mutableStateOf(TagType.CUSTOM) }
+    var newTagInitialType by remember(show) { mutableStateOf(TagType.GENRE) }
     var newTagInitialName by remember(show) { mutableStateOf("") }
     var showAutofillPopup by remember(show) { mutableStateOf(false) }
     val onManageAutofillClicked = { showAutofillPopup = true }
@@ -70,13 +69,12 @@ fun EditEntryPopup(
         releaseYear = initialValues?.releaseYear ?: "2010"
         studioIds = initialValues?.studioIds ?: emptyList()
         authorIds = initialValues?.authorIds ?: emptyList()
-        genreIds = initialValues?.genreIds ?: emptyList()
+        genreIds = (initialValues?.genreIds ?: emptyList()) + (initialValues?.tagIds ?: emptyList())
         description = initialValues?.description ?: ""
         rating = initialValues?.rating?.takeIf { it > 0f }
         status = initialValues?.status ?: Status.Planning
         statusHasBeenChanged = initialValues?.status != null && initialValues.status != Status.Planning
         releasingEvery = initialValues?.releasingEvery ?: ReleaseSchedule.Monday
-        tagsIds = initialValues?.tagIds ?: emptyList()
         references = initialValues?.references ?: emptyList()
         episodesTotal = initialValues?.episodesTotal ?: 0
         episodesProgress = initialValues?.episodesProgress ?: 0
@@ -106,7 +104,6 @@ fun EditEntryPopup(
     val genreRequester = remember { FocusRequester() }
     val studioNameRequester = remember { FocusRequester() }
     val authorNameRequester = remember { FocusRequester() }
-    val tagsRequester = remember { FocusRequester() }
     val statusRequester = remember { FocusRequester() }
     val releasingEveryRequester = remember { FocusRequester() }
     val descriptionRequester = remember { FocusRequester() }
@@ -114,10 +111,11 @@ fun EditEntryPopup(
 
     fun applyTagToThisEntry(tagId: Int, tagType: TagType) {
         when (tagType) {
-            TagType.GENRE -> if (tagId !in genreIds) genreIds = genreIds + tagId
+            TagType.GENRE -> if (tagId !in genreIds) {
+                genreIds = genreIds + tagId
+            }
             TagType.STUDIO -> if (tagId !in studioIds) studioIds = studioIds + tagId
             TagType.AUTHOR -> if (tagId !in authorIds) authorIds = authorIds + tagId
-            TagType.CUSTOM -> if (tagId !in tagsIds) tagsIds = tagsIds + tagId
         }
     }
 
@@ -155,7 +153,6 @@ fun EditEntryPopup(
 
         massCreateAndApplyTags(selection.genres, TagType.GENRE)
         massCreateAndApplyTags(selection.studios, TagType.STUDIO)
-        massCreateAndApplyTags(selection.tags, TagType.CUSTOM)
         massCreateAndApplyTags(selection.author, TagType.AUTHOR)
 
     }
@@ -209,7 +206,7 @@ fun EditEntryPopup(
                             rating = rating ?: 0f,
                             status = status,
                             releasingEvery = releasingEvery,
-                            tagIds = tagsIds,
+                            tagIds = emptyList(),
                             references = references,
                             coverArt = coverArt,
                             bannerArt = bannerArt,
@@ -421,19 +418,6 @@ fun EditEntryPopup(
                             surfaceColor = null
                         )
                     }
-                    TagChipInput(
-                        tags = tagsIds,
-                        onTagsChange = { tagsIds = it },
-                        tagType = TagType.CUSTOM,
-                        label = "Tags",
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(tagsRequester),
-                        onCreateTagClick = { partialName ->
-                            newTagInitialType = TagType.CUSTOM
-                            newTagInitialName = partialName
-                            showNewTagPopup = true
-                        },
-                        surfaceColor = null
-                    )
                     NewTagPopup(
                         show = showNewTagPopup,
                         onDismiss = { showNewTagPopup = false },

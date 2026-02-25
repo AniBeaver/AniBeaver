@@ -3,7 +3,6 @@ package org.anibeaver.anibeaver.core.datastructures
 import org.anibeaver.anibeaver.core.TagsController
 
 enum class TagType {
-    CUSTOM,
     GENRE,
     STUDIO,
     AUTHOR

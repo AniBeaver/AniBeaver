@@ -125,8 +125,7 @@ fun AutofillPopup(
                             name = name,
                             studios = selectedStudios.toList(),
                             author = selectedAuthor.toList(),
-                            genres = selectedGenres.toList(),
-                            tags = selectedTags.toList(),
+                            genres = (selectedGenres.toList() + selectedTags.toList()).distinct(),
                             cover = if (coverChecked) autofillData!!.cover_link else null,
                             banner = if (bannerChecked) autofillData!!.banner_link else null,
                             airingSchedule = if (airingChecked) autofillData!!.airingScheduleWeekday else ReleaseSchedule.Monday,
@@ -470,9 +469,9 @@ private fun AutofillSelectorUI(
                 onSelectionChange = onSelectedGenresChange
             )
             SectionWithCheckAll(
-                label = "Suggested tags",
+                label = "Community Tags",
                 labelBold = true,
-                allItems = autofill.tags, //TODO genres = suggested tags for some reason FIXME !!!
+                allItems = autofill.tags,
                 selectedItems = selectedTags,
                 onSelectionChange = onSelectedTagsChange
             )

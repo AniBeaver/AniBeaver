@@ -407,12 +407,9 @@ private fun TagCheckboxRow(
     onChange: (List<Int>) -> Unit
 ) {
     val genres = allTags.filter { it.type == TagType.GENRE }
-    val customs = allTags.filter { it.type == TagType.CUSTOM }
     val studios = allTags.filter { it.type == TagType.STUDIO }
     Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
         TagCheckboxSection("Genres", genres, selectedTagIds, onChange)
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-        TagCheckboxSection("Custom tags", customs, selectedTagIds, onChange)
         HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
         TagCheckboxSection("Studios", studios, selectedTagIds, onChange)
     }

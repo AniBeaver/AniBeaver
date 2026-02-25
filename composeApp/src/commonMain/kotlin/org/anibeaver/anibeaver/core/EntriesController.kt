@@ -94,23 +94,22 @@ object EntriesController {
             val oldData = entry.entryData
 
             val hasTagInOldCategory = when (oldType) {
-                TagType.CUSTOM -> tagId in oldData.tagIds
-                TagType.GENRE -> tagId in oldData.genreIds
+                TagType.GENRE -> tagId in oldData.genreIds || tagId in oldData.tagIds
                 TagType.STUDIO -> tagId in oldData.studioIds
                 TagType.AUTHOR -> tagId in oldData.authorIds
             }
 
             if (hasTagInOldCategory) {
                 val newTagIds = when (oldType) {
-                    TagType.CUSTOM -> oldData.tagIds - tagId
+                    TagType.GENRE -> oldData.tagIds - tagId
                     else -> oldData.tagIds
                 } + when (newType) {
-                    TagType.CUSTOM -> listOf(tagId)
+                    TagType.GENRE -> listOf(tagId)
                     else -> emptyList()
                 }
 
                 val newGenreIds = when (oldType) {
-                    TagType.GENRE -> oldData.genreIds - tagId
+                    TagType.GENRE -> (oldData.genreIds - tagId)
                     else -> oldData.genreIds
                 } + when (newType) {
                     TagType.GENRE -> listOf(tagId)

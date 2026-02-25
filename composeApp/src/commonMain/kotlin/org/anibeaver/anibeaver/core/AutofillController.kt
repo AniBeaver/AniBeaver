@@ -148,6 +148,7 @@ object AutofillController {
         fun inferGenres(autofillDataList: List<AutofillData>): List<String> =
             autofillDataList.flatMap { it.genres ?: emptyList() }
                 .distinct()
+                .take(10)
 
         fun inferTags(autofillDataList: List<AutofillData>): List<String> =
             autofillDataList.flatMap { it.tags ?: emptyList() }
@@ -155,7 +156,7 @@ object AutofillController {
                 .sortedByDescending { it.rank }
                 .mapNotNull { it.name }
                 .distinct()
-                .take(5)
+                .take(10)
 
         fun inferAiringAts(autofillDataList: List<AutofillData>): List<Long> =
             autofillDataList.flatMap { it.airingSchedule?.nodes ?: emptyList() }

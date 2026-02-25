@@ -113,10 +113,9 @@ class AnimeViewModel(
                     coverArtLocalPath = entryData.coverArt.localPath,
                     bannerArtSource = entryData.bannerArt.source,
                     bannerArtLocalPath = entryData.bannerArt.localPath,
-                    customTagIds = entryData.tagIds,
                     studioTagIds = entryData.studioIds,
                     authorTagIds = entryData.authorIds,
-                    genreTagIds = entryData.genreIds,
+                    genreTagIds = entryData.genreIds + entryData.tagIds,
                     episodesTotal = entryData.episodesTotal,
                     episodesProgress = entryData.episodesProgress,
                     rewatches = entryData.rewatches,
@@ -185,7 +184,6 @@ class AnimeViewModel(
             val allEntries = animeDao.getAll()
             allEntries.forEach { entry ->
                 val affectedEntry = when (oldType) {
-                    TagType.CUSTOM -> tagId in entry.customTagIds
                     TagType.GENRE -> tagId in entry.genreTagIds
                     TagType.STUDIO -> tagId in entry.studioTagIds
                     TagType.AUTHOR -> tagId in entry.authorTagIds
@@ -193,11 +191,6 @@ class AnimeViewModel(
 
                 if (affectedEntry) {
                     val updatedEntry = entry.copy(
-                        customTagIds = when {
-                            oldType == TagType.CUSTOM -> entry.customTagIds - tagId
-                            newType == TagType.CUSTOM -> entry.customTagIds + tagId
-                            else -> entry.customTagIds
-                        },
                         genreTagIds = when {
                             oldType == TagType.GENRE -> entry.genreTagIds - tagId
                             newType == TagType.GENRE -> entry.genreTagIds + tagId
@@ -218,10 +211,9 @@ class AnimeViewModel(
 
                     tagDao.clearEntryTags(entry.id)
                     val tagLinks = sequence {
-                        updatedEntry.customTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
+                        updatedEntry.genreTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
                         updatedEntry.studioTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
                         updatedEntry.authorTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
-                        updatedEntry.genreTagIds.forEach { yield(EntryTagEntity(entry.id, it)) }
                     }.toList()
                     tagDao.upsertEntryTags(tagLinks)
                 }
@@ -338,8 +330,7 @@ class AnimeViewModel(
                     status = Status.fromId(entry.status) ?: EntryData().status,
                     releasingEvery = org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule.fromId(entry.releasingEvery)
                         ?: EntryData().releasingEvery,
-                    tagIds = relation?.tagsByType(org.anibeaver.anibeaver.core.datastructures.TagType.CUSTOM)
-                        ?.map { it.id } ?: emptyList(),
+                    tagIds = emptyList(),
                     coverArt = org.anibeaver.anibeaver.core.datastructures.Art(
                         source = entry.coverArtSource,
                         localPath = entry.coverArtLocalPath
@@ -373,10 +364,9 @@ class AnimeViewModel(
 
     private fun buildTagLinks(entry: AnimeEntryEntity, entryId: Int): List<EntryTagEntity> {
         return sequence {
-            entry.customTagIds.forEach { yield(EntryTagEntity(entryId, it)) }
+            entry.genreTagIds.forEach { yield(EntryTagEntity(entryId, it)) }
             entry.studioTagIds.forEach { yield(EntryTagEntity(entryId, it)) }
             entry.authorTagIds.forEach { yield(EntryTagEntity(entryId, it)) }
-            entry.genreTagIds.forEach { yield(EntryTagEntity(entryId, it)) }
         }.toList()
     }
 }

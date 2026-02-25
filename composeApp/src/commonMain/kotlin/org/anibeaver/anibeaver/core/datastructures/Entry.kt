@@ -29,20 +29,17 @@ class Entry internal constructor(
         val maxRating = filterData.maxRating ?: Float.MAX_VALUE
         if (entryData.rating < minRating || entryData.rating > maxRating) return false
 
-        //tags
-        val selectedCustomTags = filterData.selectedTagIds.filter { Tag.getTypeById(it) == TagType.CUSTOM }
         val selectedStudioTags = filterData.selectedTagIds.filter { Tag.getTypeById(it) == TagType.STUDIO }
         val selectedAuthorTags = filterData.selectedTagIds.filter { Tag.getTypeById(it) == TagType.AUTHOR }
         val selectedGenreTags = filterData.selectedTagIds.filter { Tag.getTypeById(it) == TagType.GENRE }
 
-        val customMatch = selectedCustomTags.isEmpty() || selectedCustomTags.any { it in entryData.tagIds }
         val studioMatch =
             entryData.type == EntryType.Manga || selectedStudioTags.isEmpty() || selectedStudioTags.any { it in entryData.studioIds }
         val authorMatch =
             entryData.type == EntryType.Anime || selectedAuthorTags.isEmpty() || selectedAuthorTags.any { it in entryData.authorIds }
-        val genreMatch = selectedGenreTags.isEmpty() || selectedGenreTags.any { it in entryData.genreIds }
+        val genreMatch = selectedGenreTags.isEmpty() || selectedGenreTags.any { it in entryData.genreIds || it in entryData.tagIds }
 
-        return !(!customMatch || !studioMatch || !authorMatch || !genreMatch)
+        return !(!studioMatch || !authorMatch || !genreMatch)
     }
 }
 

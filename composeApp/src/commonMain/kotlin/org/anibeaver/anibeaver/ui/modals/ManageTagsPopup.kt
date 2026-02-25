@@ -26,8 +26,8 @@ fun ManageTagsModal(
     if (!show) return
 
     var selectedTab by remember { mutableStateOf(0) }
-    val tabTitles = listOf("Custom", "Genre", "Studio", "Author")
-    val tagTypes = listOf(TagType.CUSTOM, TagType.GENRE, TagType.STUDIO, TagType.AUTHOR)
+    val tabTitles = listOf("Genre", "Studio", "Author")
+    val tagTypes = listOf(TagType.GENRE, TagType.STUDIO, TagType.AUTHOR)
 
     AlertDialog(
         onDismissRequest = {},
@@ -83,8 +83,7 @@ private fun TagList(tagType: TagType, viewModel: AnimeViewModel) {
     val tagsWithUsageCount = tags.map { tag ->
         val usageCount = EntriesController.entries.count { entry ->
             when (tagType) {
-                TagType.CUSTOM -> tag.id in entry.entryData.tagIds
-                TagType.GENRE -> tag.id in entry.entryData.genreIds
+                TagType.GENRE -> tag.id in entry.entryData.genreIds || tag.id in entry.entryData.tagIds
                 TagType.STUDIO -> tag.id in entry.entryData.studioIds
                 TagType.AUTHOR -> tag.id in entry.entryData.authorIds
             }

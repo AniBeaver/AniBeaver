@@ -22,7 +22,6 @@ data class AnimeEntryEntity(
     val coverArtLocalPath: String = "",
     val bannerArtSource: String = "",
     val bannerArtLocalPath: String = "",
-    val customTagIds: List<Int> = emptyList(),
     val studioTagIds: List<Int> = emptyList(),
     val authorTagIds: List<Int> = emptyList(),
     val genreTagIds: List<Int> = emptyList(),

@@ -40,7 +40,7 @@ fun EntriesScreen(
     var showManageTags by remember { mutableStateOf(false) }
     var showFilter by remember { mutableStateOf(false) }
     var showNewTagPopupFromManage by remember { mutableStateOf(false) }
-    var newTagTypeFromManage by remember { mutableStateOf(TagType.CUSTOM) }
+    var newTagTypeFromManage by remember { mutableStateOf(TagType.GENRE) }
     var sortBy by remember { mutableStateOf(SortingBy.Rating) }
     var sortOrder by remember { mutableStateOf(SortingType.Ascending) }
     var groupByStatus by remember { mutableStateOf(true) }
