@@ -192,7 +192,8 @@ fun EntriesScreen(
                     TagsController.addTag(name, color, type)
                     showNewTagPopupFromManage = false
                 },
-                initialType = newTagTypeFromManage
+                initialType = newTagTypeFromManage,
+                excludedTypes = if (forManga) listOf(TagType.STUDIO) else listOf(TagType.AUTHOR)
             )
 
             val allEntries = EntriesController.entries

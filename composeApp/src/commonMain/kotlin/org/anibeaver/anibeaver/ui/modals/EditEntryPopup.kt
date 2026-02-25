@@ -429,7 +429,8 @@ fun EditEntryPopup(
                             showNewTagPopup = false
                         },
                         initialTagName = newTagInitialName,
-                        initialType = newTagInitialType
+                        initialType = newTagInitialType,
+                        excludedTypes = if (forManga) listOf(TagType.STUDIO) else listOf(TagType.AUTHOR)
                     )
 
                     OutlinedTextField(

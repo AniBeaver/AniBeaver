@@ -22,7 +22,8 @@ fun NewTagPopup(
     onConfirm: (String, String, TagType) -> Unit,
     initialTagName: String = "",
     initialHex: String = "#ffffff",
-    initialType: TagType = TagType.GENRE
+    initialType: TagType = TagType.GENRE,
+    excludedTypes: List<TagType> = emptyList()
 ) {
     var tagName by remember { mutableStateOf(initialTagName) }
     var tagHex by remember { mutableStateOf(initialHex.ifBlank { "#FFFFFF" }) }
@@ -80,7 +81,7 @@ fun NewTagPopup(
                     Spacer(Modifier.width(8.dp))
 
                     SimpleDropdown(
-                        options = TagType.entries.toList(),
+                        options = TagType.entries.filter { it !in excludedTypes },
                         selectedOption = tagType,
                         onOptionSelected = { tagType = it },
                         modifier = Modifier.weight(1f),
