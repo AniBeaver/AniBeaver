@@ -347,14 +347,13 @@ private fun EntryGrid(
     }
 
     val statusesToDisplay = if (groupByStatus) {
-        Status.entries
+        Status.entries.map { it.id }
     } else {
-        listOf(Status.fromId(UNGROUPED_STATUS_ID)!!)
+        listOf(UNGROUPED_STATUS_ID)
     }
 
 
-    statusesToDisplay.forEach { status ->
-        val statusId = status.id
+    statusesToDisplay.forEach { statusId ->
         val entriesForThisStatus = groupedEntries[statusId] ?: emptyList()
         val isStatusExpanded = filterState.isStatusExpanded(statusId)
         val hasFilteredEntries = entriesForThisStatus.isNotEmpty()
