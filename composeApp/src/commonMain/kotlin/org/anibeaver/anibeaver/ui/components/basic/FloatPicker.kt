@@ -1,6 +1,6 @@
 package org.anibeaver.anibeaver.ui.components.basic
 
-import androidx.compose.runtime.Composable
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import org.anibeaver.anibeaver.ui.components.abstract.SpinBox
 
@@ -12,13 +12,30 @@ fun FloatPicker(
     label: String = "",
     highlightIfEmpty: Boolean = false
 ) {
+    var textValue by remember { mutableStateOf(value?.toString() ?: "") }
+
+    LaunchedEffect(value) {
+        if (value != textValue.toFloatOrNull()) {
+            textValue = value?.toString() ?: ""
+        }
+    }
+
     SpinBox(
-        value = value?.let { "%.1f".format(it) } ?: "",
+        value = textValue,
         onValueChange = { filtered ->
+            textValue = filtered
             onValueChange(filtered.toFloatOrNull())
         },
-        onIncrement = { onValueChange(if (value == null) 8.0f else value + 0.5f) },
-        onDecrement = { onValueChange(if (value == null) 8.0f else (value - 0.5f).coerceAtLeast(0f)) },
+        onIncrement = {
+            val newValue = if (value == null) 8.0f else value + 0.5f
+            textValue = newValue.toString()
+            onValueChange(newValue)
+        },
+        onDecrement = {
+            val newValue = if (value == null) 8.0f else (value - 0.5f).coerceAtLeast(0f)
+            textValue = newValue.toString()
+            onValueChange(newValue)
+        },
         modifier = modifier,
         filter = { input ->
             input.filterIndexed { idx, c ->

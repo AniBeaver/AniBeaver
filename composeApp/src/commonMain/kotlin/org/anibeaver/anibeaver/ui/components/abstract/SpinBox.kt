@@ -24,22 +24,14 @@ fun SpinBox(
     label: String = "",
     highlightIfEmpty: Boolean = false
 ) {
-    val isEmpty = value.isEmpty()
-    val displayValue = if (highlightIfEmpty && isEmpty) "" else value
-    var textValue by remember { mutableStateOf(displayValue) }
-    LaunchedEffect(displayValue) {
-        if (textValue != displayValue) textValue = displayValue
-    }
-
-    val shouldHighlight = highlightIfEmpty && textValue.isEmpty()
+    val shouldHighlight = highlightIfEmpty && value.isEmpty()
 
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
         OutlinedTextField(
-            value = textValue,
+            value = value,
             onValueChange = {
                 var filtered = filter(it)
                 if (filtered.length > maxLength) filtered = filtered.take(maxLength)
-                textValue = filtered
                 onValueChange(filtered)
             },
             singleLine = true,
