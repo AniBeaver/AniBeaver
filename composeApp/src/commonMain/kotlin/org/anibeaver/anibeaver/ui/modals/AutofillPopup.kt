@@ -393,7 +393,7 @@ private fun AutofillSelectorUI(
                         onClick = { onYearRadioIdxChange(1) },
                         enabled = yearChecked
                     )
-                    Text("End: ${autofill.endYear}")
+                    Text("Latest: ${autofill.endYear}")
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
