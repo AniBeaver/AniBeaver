@@ -12,6 +12,7 @@ import androidx.compose.ui.platform.PlatformContext
 import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -34,15 +35,16 @@ class SettingsLayoutTest {
         FileKit.init(appId = "AniBeaver-SettingsLayoutTest")
         startKoin { modules(module { single<RoomDatabase.Builder<AppDatabase>> { Room.inMemoryDatabaseBuilder<AppDatabase>() } }) }
         try {
-            for (width in listOf(400, 720, 1120)) checkSettings(width)
+            for (width in listOf(400, 720, 1120)) checkSettings(width, 1f)
+            checkSettings(400, 1.3f)
         } finally {
             stopKoin()
         }
     }
 
-    private fun checkSettings(width: Int) {
+    private fun checkSettings(width: Int, fontScale: Float) {
         val owners = mutableListOf<SemanticsOwner>()
-        val scene = CanvasLayersComposeScene(size = IntSize(width, 2300), coroutineContext = Dispatchers.Unconfined,
+        val scene = CanvasLayersComposeScene(size = IntSize(width, 2300), density = Density(1f, fontScale), coroutineContext = Dispatchers.Unconfined,
             platformContext = object : PlatformContext by PlatformContext.Empty {
                 override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
                     override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) { owners += semanticsOwner }
@@ -69,7 +71,7 @@ class SettingsLayoutTest {
                     val node = labels.first { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
                     val layout = mutableListOf<TextLayoutResult>()
                     node.config[SemanticsActions.GetTextLayoutResult].action?.invoke(layout)
-                    assertEquals(1, layout.single().lineCount, "$label at ${width}dp")
+                    assertEquals(1, layout.single().lineCount, "$label at ${width}dp and font scale $fontScale")
                     assertTrue(node.boundsInRoot.width > 0 && node.boundsInRoot.height > 0, "$label is not visible at ${width}dp")
                 }
                 val checkbox = nodes().first { it.config.getOrNull(SemanticsProperties.Role) == Role.Checkbox }

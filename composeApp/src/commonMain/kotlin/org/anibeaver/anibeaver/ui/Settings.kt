@@ -195,7 +195,7 @@ fun SettingsScreen(
             ) {
                 DEFAULT_TIER_LABELS.keys.chunked(6).forEach { ratings ->
                     Column(
-                        modifier = Modifier.width(if (useTiers) 336.dp else 184.dp),
+                        modifier = Modifier.width(if (useTiers) 336.dp else 216.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         ratings.forEach { rating ->
@@ -316,8 +316,11 @@ private fun RatingPreference(
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically
     ) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(label, Modifier.width(76.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(label, Modifier.widthIn(min = 76.dp))
             ColorPicker(hex = hex, onHexChange = onColorChange, modifier = Modifier.width(100.dp))
         }
         if (alias != null) {
