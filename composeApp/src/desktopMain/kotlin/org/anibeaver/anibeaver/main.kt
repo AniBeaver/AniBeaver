@@ -7,12 +7,33 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import io.github.vinceglb.filekit.FileKit
+import kotlinx.coroutines.runBlocking
+import org.anibeaver.anibeaver.core.SettingsController
+import org.anibeaver.anibeaver.db.desktopDatabaseFile
 import org.anibeaver.anibeaver.di.platformModule
 import org.anibeaver.anibeaver.di.sharedModule
 import org.koin.core.context.startKoin
 
-@OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
 fun main() {
+    val databaseFile = desktopDatabaseFile()
+    val profileLock = tryAcquireDesktopProfile(databaseFile)
+    if (profileLock == null) {
+        System.err.println("AniBeaver is already running for this library: ${databaseFile.absolutePath}")
+        return
+    }
+
+    profileLock.use {
+        try {
+            runDesktopApplication()
+        } finally {
+            // Keep the profile locked until the last accepted settings write finishes.
+            runBlocking { SettingsController.shutdown() }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
+private fun runDesktopApplication() {
     val contentScale = configureDesktopUiScale()
 
     startKoin {
@@ -21,7 +42,7 @@ fun main() {
 
     FileKit.init(appId = "AniBeaver")
 
-    application {
+    application(exitProcessOnExit = false) {
         val activityKiller: () -> Unit = {
             this.exitApplication()
         }

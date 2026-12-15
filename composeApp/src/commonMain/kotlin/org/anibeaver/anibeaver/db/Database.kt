@@ -14,6 +14,8 @@ import org.anibeaver.anibeaver.db.entities.EntryTagEntity
 import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
 
+// Only desktop supports revealing the library database in a file manager.
+internal expect fun libraryDatabaseFolder(): String?
 
 @Database(
     entities = [

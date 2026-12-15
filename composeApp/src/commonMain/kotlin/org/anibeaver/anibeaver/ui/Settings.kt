@@ -305,13 +305,7 @@ fun SettingsScreen(
                 }
 
 
-                Button(onClick = {
-                    val appDataPath = FileController.getAppDataDirectory()
-                    FileController.openFolderInExplorer(appDataPath)
-                }) {
-                    Text("Open Data Folder")
-                }
-
+                DataFolderAction()
 
                 Button(onClick = {
                     showConfirmation(

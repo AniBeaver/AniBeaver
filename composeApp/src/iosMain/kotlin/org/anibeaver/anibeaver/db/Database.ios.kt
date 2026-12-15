@@ -7,6 +7,8 @@ import platform.Foundation.NSDocumentDirectory
 import platform.Foundation.NSUserDomainMask
 import platform.posix.requireNotNull
 
+internal actual fun libraryDatabaseFolder(): String? = null
+
 // FIXME: this is not tested! check if this works once re-enabling iOS target
 fun getDatabaseBuilder(): RoomDatabase.Builder<AppDatabase> {
     val dbFilePath = documentDirectory() + "/my_room.db"

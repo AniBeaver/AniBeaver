@@ -17,8 +17,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import io.github.vinceglb.filekit.FileKit
+import io.github.vinceglb.filekit.filesDir
+import io.github.vinceglb.filekit.path
 import kotlinx.coroutines.Dispatchers
 import org.anibeaver.anibeaver.db.AppDatabase
+import org.anibeaver.anibeaver.db.libraryDatabaseFolder
 import org.anibeaver.anibeaver.core.DEFAULT_TIER_LABELS
 import org.anibeaver.anibeaver.ui.theme.AniBeaverTheme
 import org.jetbrains.skia.Surface
@@ -82,6 +85,20 @@ class SettingsLayoutTest {
                 assertTrue(DEFAULT_TIER_LABELS.values.all { "Tier: $it" in editableLabels }, "Missing accessible tier labels at ${width}dp: $editableLabels")
                 checkbox.config[SemanticsActions.OnClick].action!!.invoke()
                 render()
+
+                if (width == 1120) {
+                    val dataFolders = nodes(merged = true).first {
+                        it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == "Open Data Folder" } == true
+                    }
+                    assertTrue(dataFolders.config[SemanticsActions.OnClick].action!!.invoke())
+                    render()
+                    val dialogText = nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() }
+                        .map { it.text }
+                    assertTrue("Open Database Folder" in dialogText, "No way to reach the live database from Settings")
+                    assertTrue("Open App Files Folder" in dialogText, "No separate way to reach artwork, backups, and settings")
+                    assertTrue("Library database\n${libraryDatabaseFolder()}" in dialogText)
+                    assertTrue("App files (artwork, backups, and settings)\n${FileKit.filesDir.path}" in dialogText)
+                }
             }
         } finally {
             scene.close()
