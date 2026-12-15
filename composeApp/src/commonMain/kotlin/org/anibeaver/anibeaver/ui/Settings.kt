@@ -6,7 +6,6 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavHostController
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.*
 import org.anibeaver.anibeaver.ui.components.ColorPicker
@@ -18,7 +17,6 @@ import org.anibeaver.anibeaver.ui.theme.Typography
 
 @Composable
 fun SettingsScreen(
-    navController: NavHostController,
     viewModel: AnimeViewModel
 ) {
     val coroutineScope = rememberCoroutineScope()
@@ -52,131 +50,66 @@ fun SettingsScreen(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
         Text("Settings", style = Typography.headlineLarge)
         TextButton(onClick = { showWatchlistPreview = true }) { Text("Try AniList sync preview") }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-
-
-            Button(onClick = {
-                coroutineScope.launch {
-                    val filePath = try {
-                        viewModel.exportEntries()
-                    } catch (e: kotlinx.coroutines.CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        showAlert("Export failed: ${e.message ?: "Unknown error"}")
-                        return@launch
+        SettingsSection("Library") {
+            SettingsActions {
+                Button(onClick = {
+                    coroutineScope.launch {
+                        val filePath = try {
+                            viewModel.exportEntries()
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            showAlert("Export failed: ${e.message ?: "Unknown error"}")
+                            return@launch
+                        }
+                        if (filePath != null) {
+                            showConfirmation(
+                                message = "Entries exported successfully!\n\nFile: $filePath\n\nOpen containing folder?",
+                                onAccept = {
+                                    FileController.openFileInExplorer(filePath)
+                                },
+                                acceptText = "Open Folder",
+                                cancelText = "Close"
+                            )
+                        } else {
+                            showAlert("Export cancelled or failed.")
+                        }
                     }
-                    if (filePath != null) {
-                        showConfirmation(
-                            message = "Entries exported successfully!\n\nFile: $filePath\n\nOpen containing folder?",
-                            onAccept = {
-                                FileController.openFileInExplorer(filePath)
-                            },
-                            acceptText = "Open Folder",
-                            cancelText = "Close"
-                        )
-                    } else {
-                        showAlert("Export cancelled or failed.")
-                    }
+                }) {
+                    Text("Export Entries")
                 }
-            }) {
-                Text("Export Entries")
-            }
 
-            Button(onClick = {
-                showConfirmation(
-                    message = "Import will replace all entries and may overwrite tags with matching IDs. Continue?",
-                    acceptText = "Choose Backup",
-                    cancelText = "Cancel",
-                    onAccept = {
-                        coroutineScope.launch {
-                            val result = viewModel.importEntries()
-                            if (result.isSuccess) {
-                                showAlert("Entries imported successfully!")
-                            } else {
-                                showAlert("Failed to import entries.\n\n${result.exceptionOrNull()?.message ?: "Unknown error"}")
+                Button(onClick = {
+                    showConfirmation(
+                        message = "Import will replace all entries and may overwrite tags with matching IDs. Continue?",
+                        acceptText = "Choose Backup",
+                        cancelText = "Cancel",
+                        onAccept = {
+                            coroutineScope.launch {
+                                val result = viewModel.importEntries()
+                                if (result.isSuccess) {
+                                    showAlert("Entries imported successfully!")
+                                } else {
+                                    showAlert("Failed to import entries.\n\n${result.exceptionOrNull()?.message ?: "Unknown error"}")
+                                }
                             }
                         }
-                    }
-                )
-            }) {
-                Text("Import Entries")
-            }
-
-            Button(onClick = {
-                if (viewModel.entryController.entries.isEmpty()) {
-                    showAlert("No entries to delete.")
-                } else {
-                    showConfirmation(
-                        message = "Delete ALL entries? Cannot be undone!",
-                        onAccept = {
-                            showConfirmation(
-                                message = "FINAL WARNING! All entries will be deleted!",
-                                onAccept = {
-                                    viewModel.deleteAllEntries()
-                                    showAlert("All entries deleted.")
-                                }
-                            )
-                        }
                     )
+                }) {
+                    Text("Import Entries")
                 }
-            }) {
-                Text("Delete All Entries")
-            }
-
-
-            Button(onClick = {
-                coroutineScope.launch {
-                    viewModel.cleanUpUnusedArtwork()
-                    showAlert("Cleaned up unused images!")
-                }
-            }) {
-                Text("Clean Up Images")
-            }
-
-
-            Button(onClick = {
-                val appDataPath = FileController.getAppDataDirectory()
-                FileController.openFolderInExplorer(appDataPath)
-            }) {
-                Text("Open Data Folder")
-            }
-
-            Button(onClick = {
-                showConfirmation(
-                    message = "Reset all settings to default values?\n\nThis cannot be undone!",
-                    onAccept = {
-                        coroutineScope.launch {
-                            SettingsController.resetToDefaults()
-                            backupInterval = SettingsController.settings.backupIntervalMinutes
-                            maxBackups = SettingsController.settings.maxBackupsToKeep
-                            useTiers = SettingsController.settings.useTiers
-                            ratingColors = SettingsController.settings.ratingColors
-                            ratingAliases = SettingsController.settings.ratingAliases
-                            showAlert("Settings reset to defaults!")
-                        }
-                    }
-                )
-            }) {
-                Text("Reset Settings")
             }
         }
-        Spacer(modifier = Modifier.height(8.dp))
 
-        Card {
-            Row(
-                Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+        SettingsSection("Backups") {
+            SettingsActions {
                 IntPicker(
                     value = backupInterval,
                     onValueChange = {
@@ -191,7 +124,7 @@ fun SettingsScreen(
                         backupInterval = (backupInterval - 1).coerceAtLeast(1)
                         updateSettings()
                     },
-                    label = "Backup Interval (minutes)",
+                    label = "Interval (minutes)",
                     min = 1,
                     max = 1440,
                     modifier = Modifier.width(200.dp)
@@ -211,7 +144,7 @@ fun SettingsScreen(
                         maxBackups = (maxBackups - 1).coerceAtLeast(1)
                         updateSettings()
                     },
-                    label = "Max Backups to Keep",
+                    label = "Backups to keep",
                     min = 1,
                     max = 100,
                     modifier = Modifier.width(200.dp)
@@ -234,118 +167,159 @@ fun SettingsScreen(
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
-
-        // Rating Colors
-        Card {
-            Column(
-                modifier = Modifier.padding(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+        SettingsSection {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("Rating Colors", style = Typography.titleMedium)
-                    Spacer(Modifier.width(16.dp))
-                    Checkbox(
-                        checked = useTiers,
-                        onCheckedChange = {
-                            useTiers = it
-                            updateSettings()
-                        }
-                    )
-                    Text("Use Tiers!")
+                Text("Rating Colors", style = Typography.titleMedium)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(checked = useTiers, onCheckedChange = {
+                        useTiers = it
+                        updateSettings()
+                    })
+                    Text("Use tiers")
                 }
-
-
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(16.dp)
-                ) {
+            }
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(16.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                DEFAULT_TIER_LABELS.keys.chunked(6).forEach { ratings ->
                     Column(
+                        modifier = Modifier.width(if (useTiers) 336.dp else 184.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        listOf(10, 9, 8, 7, 6, 5).forEach { rating ->
-                            val label = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.width(if (useTiers) 360.dp else 170.dp)
-                            ) {
-                                Text(label, modifier = Modifier.width(60.dp))
-                                ColorPicker(
-                                    hex = "#${ratingColors[rating] ?: "FFFFFF"}",
-                                    onHexChange = { newHex ->
-                                        val cleanHex = newHex.removePrefix("#")
-                                        ratingColors = ratingColors + (rating to cleanHex)
-                                        updateSettings()
-                                    },
-                                    modifier = Modifier.width(100.dp)
-                                )
-                                if (useTiers) {
-                                    val defaultLabel = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
-                                    val placeholder =
-                                        if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
-
-                                    OutlinedTextField(
-                                        value = ratingAliases[rating] ?: "",
-                                        onValueChange = { newAlias ->
-                                            ratingAliases = ratingAliases + (rating to newAlias)
-                                            updateSettings()
-                                        },
-                                        singleLine = true,
-                                        label = { Text(placeholder) },
-                                        modifier = Modifier.width(180.dp)
-                                    )
+                        ratings.forEach { rating ->
+                            RatingPreference(
+                                label = DEFAULT_TIER_LABELS.getValue(rating),
+                                hex = "#${ratingColors[rating] ?: "FFFFFF"}",
+                                alias = ratingAliases[rating].orEmpty().takeIf { useTiers },
+                                onColorChange = { hex ->
+                                    ratingColors = ratingColors + (rating to hex.removePrefix("#"))
+                                    updateSettings()
+                                },
+                                onAliasChange = { alias ->
+                                    ratingAliases = ratingAliases + (rating to alias)
+                                    updateSettings()
                                 }
-                            }
-                        }
-                    }
-
-                    Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        listOf(4, 3, 2, 1, 0, -1).forEach { rating ->
-                            val label = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier.width(if (useTiers) 360.dp else 170.dp)
-                            ) {
-                                Text(label, modifier = Modifier.width(60.dp))
-                                ColorPicker(
-                                    hex = "#${ratingColors[rating] ?: "FFFFFF"}",
-                                    onHexChange = { newHex ->
-                                        val cleanHex = newHex.removePrefix("#")
-                                        ratingColors = ratingColors + (rating to cleanHex)
-                                        updateSettings()
-                                    },
-                                    modifier = Modifier.width(100.dp)
-                                )
-                                if (useTiers) {
-                                    val defaultLabel = DEFAULT_TIER_LABELS[rating] ?: rating.toString()
-                                    val placeholder =
-                                        if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
-
-                                    OutlinedTextField(
-                                        value = ratingAliases[rating] ?: "",
-                                        onValueChange = { newAlias ->
-                                            ratingAliases = ratingAliases + (rating to newAlias)
-                                            updateSettings()
-                                        },
-                                        singleLine = true,
-                                        label = { Text(placeholder) },
-                                        modifier = Modifier.width(180.dp)
-                                    )
-                                }
-                            }
+                            )
                         }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(16.dp))
+        SettingsSection("Maintenance") {
+            SettingsActions {
+                Button(onClick = {
+                    if (viewModel.entryController.entries.isEmpty()) {
+                        showAlert("No entries to delete.")
+                    } else {
+                        showConfirmation(
+                            message = "Delete ALL entries? Cannot be undone!",
+                            onAccept = {
+                                showConfirmation(
+                                    message = "FINAL WARNING! All entries will be deleted!",
+                                    onAccept = {
+                                        viewModel.deleteAllEntries()
+                                        showAlert("All entries deleted.")
+                                    }
+                                )
+                            }
+                        )
+                    }
+                }) {
+                    Text("Delete All Entries")
+                }
+
+
+                Button(onClick = {
+                    coroutineScope.launch {
+                        viewModel.cleanUpUnusedArtwork()
+                        showAlert("Cleaned up unused images!")
+                    }
+                }) {
+                    Text("Clean Up Images")
+                }
+
+
+                Button(onClick = {
+                    val appDataPath = FileController.getAppDataDirectory()
+                    FileController.openFolderInExplorer(appDataPath)
+                }) {
+                    Text("Open Data Folder")
+                }
+
+                Button(onClick = {
+                    showConfirmation(
+                        message = "Reset all settings to default values?\n\nThis cannot be undone!",
+                        onAccept = {
+                            coroutineScope.launch {
+                                SettingsController.resetToDefaults()
+                                backupInterval = SettingsController.settings.backupIntervalMinutes
+                                maxBackups = SettingsController.settings.maxBackupsToKeep
+                                useTiers = SettingsController.settings.useTiers
+                                ratingColors = SettingsController.settings.ratingColors
+                                ratingAliases = SettingsController.settings.ratingAliases
+                                showAlert("Settings reset to defaults!")
+                            }
+                        }
+                    )
+                }) {
+                    Text("Reset Settings")
+                }
+            }
+        }
     }
 }
 
+@Composable
+private fun SettingsSection(title: String? = null, content: @Composable ColumnScope.() -> Unit) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (title != null) Text(title, style = Typography.titleMedium)
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SettingsActions(content: @Composable FlowRowScope.() -> Unit) {
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+        content = content
+    )
+}
+
+@Composable
+private fun RatingPreference(
+    label: String,
+    hex: String,
+    alias: String?,
+    onColorChange: (String) -> Unit,
+    onAliasChange: (String) -> Unit
+) {
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+        itemVerticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(label, Modifier.width(76.dp))
+            ColorPicker(hex = hex, onHexChange = onColorChange, modifier = Modifier.width(100.dp))
+        }
+        if (alias != null) {
+            OutlinedTextField(
+                value = alias,
+                onValueChange = onAliasChange,
+                singleLine = true,
+                label = { Text("Tier: $label") },
+                modifier = Modifier.width(144.dp)
+            )
+        }
+    }
+}

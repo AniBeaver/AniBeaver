@@ -121,7 +121,7 @@ fun App(
                                 InfoScreen(paddingValues)
                             }
                             composable(route = Screens.Settings.name) {
-                                SettingsScreen(navController, sharedAnimeViewModel)
+                                SettingsScreen(sharedAnimeViewModel)
                             }
 //                            composable(route = Screens.Account.name) {
 //                                AccountScreen(paddingValues, windowSizeClass)
