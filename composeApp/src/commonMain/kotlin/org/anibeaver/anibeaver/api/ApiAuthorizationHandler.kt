@@ -1,5 +1,6 @@
 package org.anibeaver.anibeaver.api
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
 
 abstract class ApiAuthorizationHandler(private val context: Any?) {
@@ -9,7 +10,10 @@ abstract class ApiAuthorizationHandler(private val context: Any?) {
 
     suspend fun getValidAccessToken() {
         try {
+            authCodeStorage.loadStoredToken()
             doAuthorizationRoutine()
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             println("Authorization failed")
             println(e.toString())
