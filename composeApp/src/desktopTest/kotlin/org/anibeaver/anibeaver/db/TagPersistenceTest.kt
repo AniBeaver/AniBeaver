@@ -23,6 +23,27 @@ import kotlin.test.assertFailsWith
 
 class TagPersistenceTest {
     @Test
+    fun failedEntryEditRollsBackTitleTagsAndReferences() = withDatabaseFile { path ->
+        val oldTag = TagEntity(1, "Old", "#ffffff", TagType.GENRE)
+        val newTag = TagEntity(2, "New", "#ffffff", TagType.GENRE)
+        val entry = AnimeEntryEntity(id = 1, animeName = "Original", genreTagIds = listOf(oldTag.id))
+        val reference = ReferenceEntity(entryId = 1, note = "Original season", anilistId = "", orderIndex = 0)
+        withOpenDatabase(path) { db ->
+            db.saveEntry(entry, listOf(oldTag), listOf(reference))
+            assertFailsWith<androidx.sqlite.SQLiteException> {
+                db.saveEntry(entry.copy(animeName = "Edited", genreTagIds = listOf(newTag.id, 999)), listOf(newTag), emptyList())
+            }
+        }
+        withOpenDatabase(path) { db ->
+            val saved = db.tagDao().getEntriesWithTags().single()
+            assertEquals(entry, saved.entry)
+            assertEquals(listOf(oldTag), saved.tags)
+            assertEquals(listOf(oldTag), db.tagDao().getAllTags())
+            assertEquals(listOf(reference.note), db.referenceDao().getByEntryId(1).map { it.note })
+        }
+    }
+
+    @Test
     fun standaloneTagRejectsExhaustedIdSpaceWithoutReusingLowerIds() = withDatabaseFile { path ->
         val highest = TagEntity(Int.MAX_VALUE, "Last", "#123456", TagType.GENRE)
         withOpenDatabase(path) { db ->

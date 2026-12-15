@@ -23,6 +23,7 @@ import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
 import org.anibeaver.anibeaver.db.getRoomDatabase
 import org.anibeaver.anibeaver.db.restoreLibrary
+import org.anibeaver.anibeaver.db.saveEntry
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.modals.defaultFilterData
 import org.koin.core.component.KoinComponent
@@ -100,47 +101,29 @@ class AnimeViewModel(
                     )
                 }
             }
-            if (tagsToUpsert.isNotEmpty()) {
-                tagDao.upsertTags(tagsToUpsert)
-            }
-
-            val insertedId = animeDao.upsert(
-                AnimeEntryEntity(
-                    id = entryId ?: 0,
-                    animeName = entryData.title ?: "",
-                    releaseYear = entryData.releaseYear,
-                    description = entryData.description,
-                    rating = entryData.rating,
-                    status = entryData.status.id,
-                    releasingEvery = entryData.releasingEvery.id,
-                    coverArtSource = entryData.coverArt.source,
-                    coverArtLocalPath = entryData.coverArt.localPath,
-                    bannerArtSource = entryData.bannerArt.source,
-                    bannerArtLocalPath = entryData.bannerArt.localPath,
-                    studioTagIds = entryData.studioIds,
-                    authorTagIds = entryData.authorIds,
-                    genreTagIds = entryData.genreIds + entryData.tagIds,
-                    episodesTotal = entryData.episodesTotal,
-                    episodesProgress = entryData.episodesProgress,
-                    rewatches = entryData.rewatches,
-                    type = entryData.type.id,
-                )
+            val entity = AnimeEntryEntity(
+                id = entryId ?: 0,
+                animeName = entryData.title ?: "",
+                releaseYear = entryData.releaseYear,
+                description = entryData.description,
+                rating = entryData.rating,
+                status = entryData.status.id,
+                releasingEvery = entryData.releasingEvery.id,
+                coverArtSource = entryData.coverArt.source,
+                coverArtLocalPath = entryData.coverArt.localPath,
+                bannerArtSource = entryData.bannerArt.source,
+                bannerArtLocalPath = entryData.bannerArt.localPath,
+                studioTagIds = entryData.studioIds,
+                authorTagIds = entryData.authorIds,
+                genreTagIds = entryData.genreIds + entryData.tagIds,
+                episodesTotal = entryData.episodesTotal,
+                episodesProgress = entryData.episodesProgress,
+                rewatches = entryData.rewatches,
+                type = entryData.type.id,
             )
-            val dbEntryId = entryId ?: insertedId.toInt()
-
-            tagDao.clearEntryTags(dbEntryId)
-            val tagLinks = sequence {
-                entryData.tagIds.forEach { yield(EntryTagEntity(dbEntryId, it)) }
-                entryData.studioIds.forEach { yield(EntryTagEntity(dbEntryId, it)) }
-                entryData.authorIds.forEach { yield(EntryTagEntity(dbEntryId, it)) }
-                entryData.genreIds.forEach { yield(EntryTagEntity(dbEntryId, it)) }
-            }.toList()
-            tagDao.upsertEntryTags(tagLinks)
-
-            referenceDao.deleteByEntryId(dbEntryId)
             val referenceEntities = entryData.references.mapIndexed { index, ref ->
                 ReferenceEntity(
-                    entryId = dbEntryId,
+                    entryId = 0,
                     note = ref.note,
                     anilistId = ref.alId,
                     name = ref.name,
@@ -148,8 +131,13 @@ class AnimeViewModel(
                     isPriority = ref.isPriority
                 )
             }
-            if (referenceEntities.isNotEmpty()) {
-                referenceDao.insertAll(referenceEntities)
+            val dbEntryId = try {
+                database.saveEntry(entity, tagsToUpsert, referenceEntities)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showAlert("Could not save the entry. No library changes were saved.")
+                return@launch
             }
 
             EntriesController.updateEntry(dbEntryId, entryData)
