@@ -42,7 +42,7 @@ fun EntriesScreen(
     var showNewTagPopupFromManage by remember { mutableStateOf(false) }
     var newTagTypeFromManage by remember { mutableStateOf(TagType.GENRE) }
     var sortBy by remember { mutableStateOf(SortingBy.Rating) }
-    var sortOrder by remember { mutableStateOf(SortingType.Ascending) }
+    var sortOrder by remember { mutableStateOf(SortingType.Descending) }
     var groupByStatus by remember { mutableStateOf(true) }
     var titleSearch by rememberSaveable(forManga) { mutableStateOf("") }
 
@@ -164,16 +164,18 @@ fun EntriesScreen(
                     }
                 }
 
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(onClick = { filterState.collapseAll() }, modifier = Modifier.height(48.dp)) {
-                        Text("Collapse All")
-                    }
-                    Button(onClick = { filterState.expandAll() }, modifier = Modifier.height(48.dp)) {
-                        Text("Expand All")
+                if (groupByStatus) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(onClick = { filterState.collapseAll() }, modifier = Modifier.height(48.dp)) {
+                            Text("Collapse All")
+                        }
+                        Button(onClick = { filterState.expandAll() }, modifier = Modifier.height(48.dp)) {
+                            Text("Expand All")
+                        }
                     }
                 }
             }
@@ -291,40 +293,25 @@ data class AnimeFilterState(
 
 
 private fun sortEntries(entries: List<Entry>, primarySortBy: SortingBy, sortType: SortingType): List<Entry> {
-
-    fun statusWeight(s: Status) = when (s) {
-        Status.Watching -> 10
-        Status.Paused -> 1
-        Status.Planning -> 3
-        Status.Completed -> 5
-        Status.Dropped -> 0
+    fun ascending(by: SortingBy): Comparator<Entry> = when (by) {
+        SortingBy.Rating -> compareBy { it.entryData.rating }
+        SortingBy.Title -> compareBy { it.entryData.title?.lowercase() }
+        SortingBy.Rewatches -> compareBy { it.entryData.rewatches }
+        SortingBy.Year -> compareBy { it.entryData.releaseYear.toIntOrNull() ?: Int.MIN_VALUE }
+        SortingBy.Length -> compareBy { it.entryData.episodesTotal }
     }
 
-    val comparators: Map<SortingBy, Comparator<Entry>> =
-        mapOf(
-            SortingBy.Rating to compareBy<Entry> { it.entryData.rating }.reversed(), //TODO: sorting by title is the only one where the default makes sense to be descending... Not sure if this is the best solution though
-            SortingBy.Title to compareBy<Entry> { it.entryData.title?.lowercase() },
-            SortingBy.Rewatches to compareBy<Entry> { it.entryData.rewatches },
-            SortingBy.Year to compareBy({ it.entryData.releaseYear.toIntOrNull() ?: Int.MIN_VALUE }),
-            SortingBy.Length to compareBy { it.entryData.episodesTotal })
-
-    val defaultTiebreakerPriorities = listOf( // tiebreaker priority
+    val primary = ascending(primarySortBy).let {
+        if (sortType == SortingType.Descending) it.reversed() else it
+    }
+    val tiebreakerPriorities = listOf(
         SortingBy.Rating, SortingBy.Title, SortingBy.Rewatches, SortingBy.Year, SortingBy.Length
     )
-
-    val secondarySortBys = listOf(primarySortBy) + defaultTiebreakerPriorities.filterNot { it == primarySortBy }
-
-    val statusComparator = compareBy<Entry> { statusWeight(it.entryData.status) }.reversed()
-
-    val chainedComparator: Comparator<Entry> =
-        secondarySortBys.mapNotNull { comparators[it] }.fold(comparators[primarySortBy]) { acc, next ->
-            acc!!.thenComparing(next)
-        }!!
-
-    val finalComparator = if (sortType == SortingType.Ascending) chainedComparator
-    else chainedComparator.reversed()
-
-    return entries.sortedWith(finalComparator).sortedWith(statusComparator)
+    val comparator = tiebreakerPriorities.filterNot { it == primarySortBy }.fold(primary) { order, by ->
+        val next = ascending(by)
+        order.then(if (by == SortingBy.Rating) next.reversed() else next)
+    }
+    return entries.sortedWith(comparator)
 }
 
 @Composable
