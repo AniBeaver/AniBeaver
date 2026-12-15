@@ -62,7 +62,6 @@ object TagsController {
     fun clear() {
         _tags.clear()
         nextId = 1L
-        Tag.clearTypeCache()
     }
 
     fun updateTag(id: Int, name: String, color: String, type: TagType) {

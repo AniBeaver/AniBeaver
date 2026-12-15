@@ -102,33 +102,26 @@ private fun TagList(tagType: TagType, viewModel: AnimeViewModel) {
             TagRow(
                 tagId = tag.id,
                 tagName = tag.name,
-                onTagNameChange = { name ->
-                    TagsController.updateTag(tag.id, name, tag.color, tag.type)
-                    viewModel.updateTag(tag.id, name, tag.color, tag.type)
+                onTagNameChange = { name, onComplete ->
+                    viewModel.updateTag(tag.id, name = name, onComplete = onComplete)
                 },
                 tagHex = tag.color,
                 onTagHexChange = { hex ->
-                    TagsController.updateTag(tag.id, tag.name, hex, tag.type)
-                    viewModel.updateTag(tag.id, tag.name, hex, tag.type)
+                    viewModel.updateTag(tag.id, color = hex)
                 },
                 tagType = tag.type,
                 onTagTypeChange = { newType ->
-                    val oldType = tag.type
-                    TagsController.updateTag(tag.id, tag.name, tag.color, newType)
-                    EntriesController.moveTagBetweenCategories(tag.id, oldType, newType)
-                    viewModel.updateTagType(tag.id, oldType, newType)
+                    viewModel.updateTag(tag.id, type = newType)
                 },
                 onDelete = { id ->
                     if (usageCount > 0) {
                         showConfirmation(
                             message = "Delete tag \"${tag.name}\"? This will remove it from $usageCount ${if (usageCount == 1) "entry" else "entries"}.",
                             onAccept = {
-                                TagsController.removeTagById(id)
                                 viewModel.deleteTag(id)
                             }
                         )
                     } else {
-                        TagsController.removeTagById(id)
                         viewModel.deleteTag(id)
                     }
                 },

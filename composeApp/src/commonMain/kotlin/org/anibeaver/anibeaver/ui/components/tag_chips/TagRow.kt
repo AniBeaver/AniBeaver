@@ -8,6 +8,11 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
@@ -17,11 +22,13 @@ import org.anibeaver.anibeaver.ui.components.ColorPicker
 import org.anibeaver.anibeaver.ui.components.basic.SimpleDropdown
 import org.anibeaver.anibeaver.ui.components.parseHexColor
 
+private class PendingTagName(val value: String)
+
 @Composable
 fun TagRow(
     tagId: Int,
     tagName: String,
-    onTagNameChange: (String) -> Unit,
+    onTagNameChange: (String, () -> Unit) -> Unit,
     tagHex: String,
     onTagHexChange: (String) -> Unit,
     onDelete: (Int) -> Unit,
@@ -30,14 +37,19 @@ fun TagRow(
     tagType: TagType? = null,
     onTagTypeChange: ((TagType) -> Unit)? = null
 ) {
+    var pendingName by remember(tagId) { mutableStateOf<PendingTagName?>(null) }
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
     ) {
         OutlinedTextField(
-            value = tagName,
-            onValueChange = onTagNameChange,
+            value = pendingName?.value ?: tagName,
+            onValueChange = { name ->
+                val edit = PendingTagName(name)
+                pendingName = edit
+                onTagNameChange(name) { if (pendingName === edit) pendingName = null }
+            },
             singleLine = true,
             label = { Text("Tag Name") },
             modifier = Modifier.weight(1.5f),

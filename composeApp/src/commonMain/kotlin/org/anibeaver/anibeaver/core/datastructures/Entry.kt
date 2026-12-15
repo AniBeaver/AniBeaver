@@ -44,7 +44,7 @@ class Entry internal constructor(
     }
 }
 
-class EntryData internal constructor(
+data class EntryData internal constructor(
     val title: String? = "",
     val releaseYear: String = "2000",
     val studioIds: List<Int> = emptyList(),
@@ -63,6 +63,16 @@ class EntryData internal constructor(
     val rewatches: Int = 0,
     val type: EntryType = EntryType.Anime
 )
+
+internal fun EntryData.withTagMembership(id: Int, type: TagType?): EntryData = copy(
+    tagIds = tagIds.filterNot { it == id },
+    genreIds = genreIds.reassignTag(id, type == TagType.GENRE),
+    studioIds = studioIds.reassignTag(id, type == TagType.STUDIO),
+    authorIds = authorIds.reassignTag(id, type == TagType.AUTHOR),
+)
+
+private fun List<Int>.reassignTag(id: Int, include: Boolean): List<Int> =
+    filterNot { it == id }.let { if (include) it + id else it }
 
 enum class EntryType(val id: Int) {
     Anime(0),
