@@ -37,10 +37,12 @@ data class AutofillMediaQueryData(
 
 @Serializable
 data class AutofillData(
+    val id: Int,
     @SerialName("meanScore") val meanScore: Int? = null,
     @SerialName("bannerImage") val bannerImage: String? = null,
     @SerialName("airingSchedule") val airingSchedule: AiringSchedule? = null,
     @SerialName("seasonYear") val seasonYear: Int? = null,
+    val startDate: StartDate? = null,
     @SerialName("status") val status: String? = null,
     @SerialName("studios") val studios: Studios? = null,
     @SerialName("staff") val staff: Staff? = null,
@@ -54,6 +56,9 @@ data class AutofillData(
     @SerialName("chapters") val chapters: Int? = null,
     @SerialName("volumes") val volumes: Int? = null
 )
+
+@Serializable
+data class StartDate(val year: Int? = null)
 
 @Serializable
 data class AiringSchedule(

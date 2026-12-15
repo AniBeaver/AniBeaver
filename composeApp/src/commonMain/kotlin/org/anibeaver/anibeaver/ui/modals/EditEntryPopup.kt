@@ -205,7 +205,8 @@ fun EditEntryPopup(
                     { result -> onPulled(result) },
                     coroutineScope,
                     priorityIndex,
-                    onError = onError
+                    onError = onError,
+                    forManga = forManga,
                 )
             },
             forManga = forManga,
