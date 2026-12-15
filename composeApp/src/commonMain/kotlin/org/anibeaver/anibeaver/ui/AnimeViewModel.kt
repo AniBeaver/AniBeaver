@@ -3,6 +3,7 @@ package org.anibeaver.anibeaver.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.RoomDatabase
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -20,6 +21,7 @@ import org.anibeaver.anibeaver.db.entities.EntryTagEntity
 import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
 import org.anibeaver.anibeaver.db.getRoomDatabase
+import org.anibeaver.anibeaver.db.restoreLibrary
 import org.anibeaver.anibeaver.ui.modals.defaultFilterData
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -272,31 +274,14 @@ class AnimeViewModel(
         val exportData = importResult.getOrNull()!!
 
         return try {
-            animeDao.deleteAll()
+            database.restoreLibrary(exportData)
             EntriesController.clearAllEntries()
-
-            val tags = ExportController.convertTagsFromExportData(exportData.tags)
-            if (tags.isNotEmpty()) {
-                tagDao.upsertTags(tags)
-            }
-
-            val (entries, referencesMap) = ExportController.convertFromExportData(exportData)
-
-            entries.forEach { entry ->
-                importSingleEntry(entry, referencesMap[entry.id] ?: emptyList())
-            }
-
             reloadTagsAndEntries()
-
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
-            val stackTrace = e.stackTraceToString()
-                .lines()
-                .filter { !it.contains("org.anibeaver.anibeaver.core") && !it.contains("org.anibeaver.anibeaver.ui") }
-                .take(10)
-                .joinToString("\n")
-            Result.failure(Exception("${e.message}\n\nStack trace:\n$stackTrace"))
+            Result.failure(e)
         }
     }
 
@@ -361,27 +346,5 @@ class AnimeViewModel(
                 )
             )
         }
-    }
-
-    private suspend fun importSingleEntry(entry: AnimeEntryEntity, references: List<ReferenceEntity>) {
-        val insertedId = animeDao.upsert(entry)
-        val entryId = entry.id.takeIf { it != 0 } ?: insertedId.toInt()
-
-        val tagLinks = buildTagLinks(entry, entryId)
-        if (tagLinks.isNotEmpty()) {
-            tagDao.upsertEntryTags(tagLinks)
-        }
-
-        if (references.isNotEmpty()) {
-            referenceDao.insertAll(references.map { it.copy(entryId = entryId) })
-        }
-    }
-
-    private fun buildTagLinks(entry: AnimeEntryEntity, entryId: Int): List<EntryTagEntity> {
-        return sequence {
-            entry.genreTagIds.forEach { yield(EntryTagEntity(entryId, it)) }
-            entry.studioTagIds.forEach { yield(EntryTagEntity(entryId, it)) }
-            entry.authorTagIds.forEach { yield(EntryTagEntity(entryId, it)) }
-        }.toList()
     }
 }

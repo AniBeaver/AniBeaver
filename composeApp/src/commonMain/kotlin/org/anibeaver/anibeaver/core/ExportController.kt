@@ -70,8 +70,8 @@ object ExportController {
         encodeDefaults = true
     }
 
-    private val backupsDir = FileKit.filesDir / "backups"
-    private val lastBackupHashFile = backupsDir / ".last_backup_hash"
+    private val backupsDir get() = FileKit.filesDir / "backups"
+    private val lastBackupHashFile get() = backupsDir / ".last_backup_hash"
 
     suspend fun writeJsonToFile(file: PlatformFile, jsonString: String) {
         FileController.textToFile(file, jsonString)

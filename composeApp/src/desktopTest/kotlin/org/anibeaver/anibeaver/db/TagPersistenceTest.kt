@@ -2,6 +2,10 @@ package org.anibeaver.anibeaver.db
 
 import androidx.room.Room
 import kotlinx.coroutines.runBlocking
+import org.anibeaver.anibeaver.core.ExportData
+import org.anibeaver.anibeaver.core.ExportEntry
+import org.anibeaver.anibeaver.core.ExportReference
+import org.anibeaver.anibeaver.core.ExportTag
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
 import org.anibeaver.anibeaver.db.entities.EntryTagEntity
@@ -13,8 +17,62 @@ import kotlin.io.path.absolutePathString
 import kotlin.io.path.deleteIfExists
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFails
 
 class TagPersistenceTest {
+    @Test
+    fun restoreWriteFailureKeepsOriginalLibraryAfterReopen() = withDatabaseFile { path ->
+        val originalTag = TagEntity(1, "Original tag", "#ffffff", TagType.GENRE)
+        withOpenDatabase(path) { db ->
+            db.getDao().upsert(AnimeEntryEntity(id = 1, animeName = "Original"))
+            db.tagDao().upsertTag(originalTag)
+            db.tagDao().upsertEntryTags(listOf(EntryTagEntity(1, 1)))
+            db.referenceDao().insertAll(listOf(ReferenceEntity(entryId = 1, note = "Original season", anilistId = "", orderIndex = 0)))
+            assertFails { db.restoreLibrary(backupWithMissingTag()) }
+        }
+        withOpenDatabase(path) { db ->
+            val entries = db.tagDao().getEntriesWithTags()
+            assertEquals(listOf("Original"), entries.map { it.entry.animeName })
+            val entry = entries.single()
+
+            assertEquals(listOf(originalTag), entry.tags)
+            assertEquals(listOf(originalTag), db.tagDao().getAllTags())
+            assertEquals(listOf("Original season"), db.referenceDao().getByEntryId(1).map { it.note })
+        }
+    }
+
+    @Test
+    fun validRestoreReplacesEntriesAndPreservesImportedChildrenAfterReopen() = withDatabaseFile { path ->
+        val invalid = backupWithMissingTag()
+        val backup = invalid.copy(entries = invalid.entries.take(1))
+        withOpenDatabase(path) { db ->
+            db.getDao().upsert(AnimeEntryEntity(id = 1, animeName = "Original"))
+            db.restoreLibrary(backup)
+        }
+        withOpenDatabase(path) { db ->
+            val entry = db.tagDao().getEntriesWithTags().single()
+            assertEquals("Replacement", entry.entry.animeName)
+            assertEquals(5, entry.entry.episodesProgress)
+            assertEquals(listOf("New tag"), entry.tags.map { it.name })
+            assertEquals(listOf("Replacement season"), db.referenceDao().getByEntryId(10).map { it.note })
+        }
+    }
+
+    private fun backupWithMissingTag(): ExportData {
+        val valid = ExportEntry(
+            id = 10, title = "Replacement", releaseYear = "2020", description = "", rating = 0f,
+            status = 0, releasingEvery = 0, coverArtSource = "", coverArtLocalPath = "",
+            bannerArtSource = "", bannerArtLocalPath = "", studioTagIds = emptyList(),
+            authorTagIds = emptyList(), genreTagIds = listOf(2), episodesTotal = 12,
+            episodesProgress = 5, rewatches = 0, type = 0,
+            references = listOf(ExportReference("Replacement season", "", orderIndex = 0)),
+        )
+        return ExportData(
+            entries = listOf(valid, valid.copy(id = 11, genreTagIds = listOf(999))),
+            tags = listOf(ExportTag(2, "New tag", "#ffffff", "GENRE")),
+        )
+    }
+
     @Test
     fun renamingAndRetypingSharedTagPreservesBothAssignmentsAfterReopen() = withDatabaseFile { path ->
         val tag = TagEntity(id = 1, name = "Drama", color = "#123456", type = TagType.GENRE)
