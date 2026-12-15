@@ -10,7 +10,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
@@ -25,7 +24,6 @@ import org.anibeaver.anibeaver.ui.theme.Typography
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import kotlin.math.max
 
-@Suppress("UnusedBoxWithConstraintsScope")
 @Composable
 @Preview
 fun EntriesScreen(
@@ -74,14 +72,16 @@ fun EntriesScreen(
         ) {
             Text(if (forManga) "Manga" else "Anime", style = Typography.headlineLarge)
 
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(onClick = { showManageTags = true }, modifier = Modifier.height(48.dp)) {
                         Text("Manage tags")
@@ -97,50 +97,47 @@ fun EntriesScreen(
                     )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Card(modifier = Modifier.height(72.dp)) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxHeight(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SimpleDropdown(
-                                options = SortingBy.entries,
-                                selectedOption = sortBy,
-                                onOptionSelected = { sortBy = it },
-                                label = "Sort by",
-                                modifier = Modifier.width(160.dp)
-                            )
-                            SimpleDropdown(
-                                options = SortingType.entries,
-                                selectedOption = sortOrder,
-                                onOptionSelected = { sortOrder = it },
-                                label = "Sort order",
-                                modifier = Modifier.width(160.dp)
-                            )
-                        }
+                Card {
+                    FlowRow(
+                        Modifier.heightIn(min = 72.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SimpleDropdown(
+                            options = SortingBy.entries,
+                            selectedOption = sortBy,
+                            onOptionSelected = { sortBy = it },
+                            label = "Sort by",
+                            modifier = Modifier.width(160.dp)
+                        )
+                        SimpleDropdown(
+                            options = SortingType.entries,
+                            selectedOption = sortOrder,
+                            onOptionSelected = { sortOrder = it },
+                            label = "Sort order",
+                            modifier = Modifier.width(160.dp)
+                        )
                     }
-                    Card(modifier = Modifier.height(72.dp)) {
-                        Row(
-                            Modifier.fillMaxHeight().padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("Group by status:")
-                            Checkbox(
-                                checked = groupByStatus,
-                                onCheckedChange = { checked -> groupByStatus = checked }
-                            )
-                        }
+                }
+                Card {
+                    Row(
+                        Modifier.heightIn(min = 72.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Group by status:")
+                        Checkbox(
+                            checked = groupByStatus,
+                            onCheckedChange = { checked -> groupByStatus = checked }
+                        )
                     }
                 }
 
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(onClick = { filterState.collapseAll() }, modifier = Modifier.height(48.dp)) {
                         Text("Collapse All")
@@ -320,14 +317,13 @@ private fun FilterInfo(
         val hiddenWord = if (hiddenCount == 1) "entry" else "entries"
         Text(
             "Showing ${filteredEntries.size} $entryWord. $hiddenCount $hiddenWord hidden.",
-            color = Color.Gray,
-            modifier = Modifier.padding(start = 12.dp)
+            color = Color.Gray
         )
         Button(
             onClick = onClearFilters,
-            modifier = Modifier.height(32.dp).padding(start = 8.dp)
+            modifier = Modifier.height(48.dp)
         ) {
-            Text("Clear filters", fontSize = TextUnit.Unspecified)
+            Text("Clear filters")
         }
     }
 }
