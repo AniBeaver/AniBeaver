@@ -4,8 +4,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -41,6 +44,7 @@ fun EntriesScreen(
     var sortBy by remember { mutableStateOf(SortingBy.Rating) }
     var sortOrder by remember { mutableStateOf(SortingType.Ascending) }
     var groupByStatus by remember { mutableStateOf(true) }
+    var titleSearch by rememberSaveable(forManga) { mutableStateOf("") }
 
     val filterData by if (forManga) viewModel.mangaFilterData.collectAsState() else viewModel.animeFilterData.collectAsState()
     val collapsedStatuses by if (forManga) viewModel.mangaCollapsedStatuses.collectAsState() else viewModel.animeCollapsedStatuses.collectAsState()
@@ -72,6 +76,32 @@ fun EntriesScreen(
         ) {
             Text(if (forManga) "Manga" else "Anime", style = Typography.headlineLarge)
 
+            Row(
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedTextField(
+                    value = titleSearch,
+                    onValueChange = { titleSearch = it },
+                    label = { Text("Search titles") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                if (titleSearch.isNotEmpty()) {
+                    TextButton(onClick = { titleSearch = "" }) { Text("Clear search") }
+                }
+            }
+
+            EntriesController.entriesVersion // trigger recomposition on version change
+            val currentEntryType = if (forManga) EntryType.Manga else EntryType.Anime
+            val entriesOfCurrentType = EntriesController.entries.filter { it.entryData.type == currentEntryType }
+            val filteredEntries = entriesOfCurrentType.filter { it.matchesFilter(filterState.filterData) }
+            val query = titleSearch.trim()
+            val matchingEntries = if (query.isEmpty()) filteredEntries else filteredEntries.filter {
+                it.entryData.title?.contains(query, ignoreCase = true) == true
+            }
+
             FlowRow(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -91,8 +121,8 @@ fun EntriesScreen(
                     }
 
                     FilterInfo(
-                        forManga = forManga,
-                        filterState = filterState,
+                        filteredCount = filteredEntries.size,
+                        hiddenCount = entriesOfCurrentType.size - filteredEntries.size,
                         onClearFilters = { filterState.clear() }
                     )
                 }
@@ -196,34 +226,31 @@ fun EntriesScreen(
                 excludedTypes = if (forManga) listOf(TagType.STUDIO) else listOf(TagType.AUTHOR)
             )
 
-            val allEntries = EntriesController.entries
-            EntriesController.entriesVersion // trigger recomposition on version change
-
-            val currentEntryType = if (forManga) EntryType.Manga else EntryType.Anime
-            val entriesOfCurrentType = allEntries.filter { it.entryData.type == currentEntryType }
-
-            val filteredEntries = entriesOfCurrentType.filter { it.matchesFilter(filterState.filterData) }
-            val entriesToShow = sortEntries(filteredEntries, sortBy, sortOrder)
-
             Spacer(Modifier.height(8.dp))
 
-            EntryGrid(
-                entriesToShow = entriesToShow,
-                columns = columns,
-                cardWidth = cardWidth,
-                cardSpacing = cardSpacing,
-                onEdit = { entryId -> showEntryPopup(entryId) },
-                onDelete = { entryId ->
-                    val entryName = EntriesController.getEntryDataById(entryId)?.title ?: "this entry"
-                    showConfirmation(
-                        message = "Delete \"$entryName\"?", onAccept = {
-                            viewModel.deleteAnimeEntry(entryId)
-                        })
-                },
-                groupByStatus = groupByStatus,
-                filterState = filterState,
-                forManga = forManga
-            )
+            when {
+                entriesOfCurrentType.isEmpty() -> Text(
+                    if (forManga) "No manga in your library yet." else "No anime in your library yet."
+                )
+                matchingEntries.isEmpty() -> Text("No entries match your search or filters.")
+                else -> EntryGrid(
+                    entriesToShow = sortEntries(matchingEntries, sortBy, sortOrder),
+                    columns = columns,
+                    cardWidth = cardWidth,
+                    cardSpacing = cardSpacing,
+                    onEdit = { entryId -> showEntryPopup(entryId) },
+                    onDelete = { entryId ->
+                        val entryName = EntriesController.getEntryDataById(entryId)?.title ?: "this entry"
+                        showConfirmation(
+                            message = "Delete \"$entryName\"?", onAccept = {
+                                viewModel.deleteAnimeEntry(entryId)
+                            })
+                    },
+                    groupByStatus = groupByStatus,
+                    filterState = filterState,
+                    forManga = forManga
+                )
+            }
         }
     }
 }
@@ -302,21 +329,15 @@ private fun sortEntries(entries: List<Entry>, primarySortBy: SortingBy, sortType
 
 @Composable
 private fun FilterInfo(
-    forManga: Boolean,
-    filterState: AnimeFilterState,
+    filteredCount: Int,
+    hiddenCount: Int,
     onClearFilters: () -> Unit
 ) {
-    val allEntries = EntriesController.entries
-    val currentEntryType = if (forManga) EntryType.Manga else EntryType.Anime
-    val entriesOfCurrentType = allEntries.filter { it.entryData.type == currentEntryType }
-    val filteredEntries = entriesOfCurrentType.filter { it.matchesFilter(filterState.filterData) }
-    val hiddenCount = entriesOfCurrentType.size - filteredEntries.size
-
     if (hiddenCount > 0) {
-        val entryWord = if (filteredEntries.size == 1) "entry" else "entries"
+        val entryWord = if (filteredCount == 1) "entry" else "entries"
         val hiddenWord = if (hiddenCount == 1) "entry" else "entries"
         Text(
-            "Showing ${filteredEntries.size} $entryWord. $hiddenCount $hiddenWord hidden.",
+            "Filters match $filteredCount $entryWord. $hiddenCount $hiddenWord hidden.",
             color = Color.Gray
         )
         Button(
