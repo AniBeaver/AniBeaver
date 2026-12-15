@@ -3,7 +3,6 @@ package org.anibeaver.anibeaver
 
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -27,25 +26,18 @@ import org.anibeaver.anibeaver.ui.layout.BottomNavBar
 import org.anibeaver.anibeaver.ui.layout.Sidebar
 import org.anibeaver.anibeaver.ui.modals.EditEntryPopup
 import org.anibeaver.anibeaver.ui.theme.AniBeaverTheme
-import org.anibeaver.anibeaver.ui.theme.getColorScheme
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
 @Composable
 @Preview
 fun App(
     navController: NavHostController? = rememberNavController(),
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     activityKiller: () -> Unit,
     windowSizeClass: WindowSizeClass
 ) {
     if (navController == null) {
         return
-    }
-
-    val colors by remember(darkTheme) {
-        derivedStateOf {
-            getColorScheme(darkTheme)
-        }
     }
 
     val showSidebar by remember(windowSizeClass) {
@@ -76,13 +68,12 @@ fun App(
     var forceShowAutofill by remember { mutableStateOf(false) }
     var alIdToPass by remember { mutableStateOf("") }
 
-    AniBeaverTheme(darkTheme = true) {
+    AniBeaverTheme(darkTheme = darkTheme) {
         Scaffold { padding ->
             Row {
                 if (showSidebar) {
                     Sidebar(
                         navController,
-                        colors,
                         onCreateEntry = { forManga ->
                             entryPopupForManga = forManga
                             showEntryPopup = true

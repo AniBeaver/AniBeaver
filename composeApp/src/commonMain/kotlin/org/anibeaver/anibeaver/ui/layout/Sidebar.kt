@@ -29,7 +29,6 @@ import org.jetbrains.compose.resources.painterResource
 @Composable
 fun Sidebar(
     navController: NavHostController = rememberNavController(),
-    colors: ColorScheme,
     onCreateEntry: (forManga: Boolean) -> Unit = {},
     onQuickSearch: (forManga: Boolean, onSelected: (String) -> Unit) -> Unit = { _, _ -> }
 ) {
@@ -43,7 +42,7 @@ fun Sidebar(
     }
 
     NavigationRail(
-        containerColor = colors.surfaceContainer,
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.zIndex(1f).fillMaxHeight()
     ) {
         Column(
@@ -72,7 +71,7 @@ fun Sidebar(
                 val buttonsEnabled =
                     selectedDestination == Screens.Anime.name || selectedDestination == Screens.Manga.name
 
-                DarkTooltipBox(tooltip = "Quick add entry") {
+                DarkTooltipBox(tooltip = "Add from AniList") {
                     FilledIconButton(
                         onClick = {
                             when (selectedDestination) {
