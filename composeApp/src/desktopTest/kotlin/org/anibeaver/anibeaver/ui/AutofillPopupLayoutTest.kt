@@ -141,11 +141,16 @@ class AutofillPopupLayoutTest {
             val scroller = nodes().first { it.config.contains(SemanticsProperties.VerticalScrollAxisRange) }
             val range = scroller.config[SemanticsProperties.VerticalScrollAxisRange]
             val scroll = scroller.config[SemanticsActions.ScrollBy].action!!
-            while (!hasVisibleText(label) && range.value() < range.maxValue()) {
+            // ScrollBy launches a Compose animation. The first group of frames need not
+            // move the rounded scroll offset on every host; let each scroll settle.
+            var attempts = 0
+            while (!hasVisibleText(label) && range.value() < range.maxValue() && attempts++ < 200) {
                 val before = range.value()
                 assertTrue(scroll(0f, 12f))
-                render()
-                assertTrue(range.value() > before, "Scroll stopped while looking for $label")
+                repeat(6) { render() }
+                if (range.value() <= before && range.value() < range.maxValue()) {
+                    error("Scroll stalled at $before/${range.maxValue()} while looking for $label at font scale $fontScale")
+                }
             }
             assertTrue(hasVisibleText(label), "Scrolling did not reveal $label at 300×180 dp (font scale $fontScale): viewport=${scroller.boundsInRoot}")
         }
