@@ -67,6 +67,20 @@ class LibrarySearchTest {
     }
 
     @Test
+    fun searchShowsMatchesInCollapsedGroupsWithoutChangingTheirSavedState() = withLibrary(
+        EntryData(title = "Skyward Journey"),
+        EntryData(title = "Forest Tales", status = Status.Completed)
+    ) {
+        click("Collapse All")
+        assertHidden("Skyward Journey", "Forest Tales")
+        type("skyward")
+        assertVisible("Skyward Journey")
+        assertHidden("Forest Tales")
+        click("Clear search")
+        assertHidden("Skyward Journey", "Forest Tales")
+    }
+
+    @Test
     fun clearingFiltersKeepsTheSearchQuery() = withLibrary(
         EntryData(title = "Forest Tales", status = Status.Completed),
         EntryData(title = "City Tales")

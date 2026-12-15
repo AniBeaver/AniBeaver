@@ -164,7 +164,7 @@ fun EntriesScreen(
                     }
                 }
 
-                if (groupByStatus) {
+                if (groupByStatus && query.isEmpty()) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -249,6 +249,7 @@ fun EntriesScreen(
                             })
                     },
                     groupByStatus = groupByStatus,
+                    searching = query.isNotEmpty(),
                     filterState = filterState,
                     forManga = forManga
                 )
@@ -343,6 +344,7 @@ private fun EntryGrid(
     cardWidth: Dp,
     cardSpacing: Dp,
     groupByStatus: Boolean,
+    searching: Boolean,
     onEdit: (Int) -> Unit,
     onDelete: (Int) -> Unit,
     filterState: AnimeFilterState,
@@ -363,13 +365,13 @@ private fun EntryGrid(
 
     statusesToDisplay.forEach { statusId ->
         val entriesForThisStatus = groupedEntries[statusId] ?: emptyList()
-        val isStatusExpanded = filterState.isStatusExpanded(statusId)
+        val isStatusExpanded = searching || filterState.isStatusExpanded(statusId)
         val hasFilteredEntries = entriesForThisStatus.isNotEmpty()
 
         if (hasFilteredEntries) {
             CardGroup(
-                statusId = statusId, onCollapseClicked = {
-                    filterState.toggleStatusExpanded(statusId)
+                statusId = statusId, onCollapseClicked = if (searching) null else {
+                    { filterState.toggleStatusExpanded(statusId) }
                 }, cardSpacing = cardSpacing, invisible = !groupByStatus, isExpanded = isStatusExpanded
             )
 
