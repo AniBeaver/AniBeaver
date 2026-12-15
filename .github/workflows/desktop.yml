@@ -35,8 +35,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '21'
+          # Reuse dependencies and the wrapper per OS/architecture; cold runners can hit Maven Central limits.
+          cache: gradle
 
-      # Compose builds the Linux application image, macOS DMG, or Windows MSI/EXE.
+      # Build the native application image on each runner; this is not an installer or launch test.
       - name: Test and package desktop (Linux/macOS)
         if: runner.os != 'Windows'
         shell: bash
