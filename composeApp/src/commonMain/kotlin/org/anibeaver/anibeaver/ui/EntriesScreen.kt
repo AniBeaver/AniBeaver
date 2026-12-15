@@ -4,6 +4,8 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -12,12 +14,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.CancellationException
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.datastructures.*
+import org.anibeaver.anibeaver.db.canIncrementProgress
+import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.ui.components.CardGroup
 import org.anibeaver.anibeaver.ui.components.EntryCard
 import org.anibeaver.anibeaver.ui.components.basic.SimpleDropdown
@@ -34,9 +40,13 @@ fun EntriesScreen(
     forManga: Boolean,
     viewModel: AnimeViewModel = AnimeViewModel()
 ) {
+    val quickProgress = remember(viewModel, forManga) { QuickProgressActions(viewModel) }
     var showEditEntryPopup by remember { mutableStateOf(false) }
     var showAutofillPopup by remember { mutableStateOf(false) }
     var currentEditedEntryId by remember { mutableStateOf<Int?>(null) }
+    var editorBase by remember { mutableStateOf<EntryData?>(null) }
+    var editorSaving by remember { mutableStateOf(false) }
+    var editorSaveResult by remember { mutableStateOf<EditorSaveResult?>(null) }
     var showManageTags by remember { mutableStateOf(false) }
     var showFilter by remember { mutableStateOf(false) }
     var showNewTagPopupFromManage by remember { mutableStateOf(false) }
@@ -66,7 +76,12 @@ fun EntriesScreen(
         val columns = max(1, ((totalWidth + cardSpacing) / (cardWidth + cardSpacing)).toInt())
 
         fun showEntryPopup(id: Int?, alsoShowAutofillPopup: Boolean = false) { //id = null for empty
+            if (showEditEntryPopup) return
+            val initial = EntriesController.getEntryDataById(id)
+            if (id != null && initial == null) return
             currentEditedEntryId = id
+            editorBase = initial
+            editorSaveResult = null
             showAutofillPopup = alsoShowAutofillPopup
             showEditEntryPopup = true
         }
@@ -187,13 +202,25 @@ fun EntriesScreen(
                     show = showEditEntryPopup,
                     onDismiss = { showEditEntryPopup = false },
                     onConfirm = { entryData ->
-                        viewModel.upsertAnimeEntry(currentEditedEntryId, entryData)
-                        showEditEntryPopup = false
+                        if (!editorSaving && editorSaveResult != EditorSaveResult.Conflict) {
+                            editorSaving = true
+                            editorSaveResult = null
+                            viewModel.upsertAnimeEntry(currentEditedEntryId, entryData.copy(
+                                trackingRevision = editorBase?.trackingRevision,
+                            )) { result ->
+                                editorSaving = false
+                                editorSaveResult = result
+                                if (result == EditorSaveResult.Saved) showEditEntryPopup = false
+                            }
+                        }
                     },
                     forceShowAutofillPopup = showAutofillPopup,
                     alIdToBePassed = "",
-                    initialValues = EntriesController.getEntryDataById(currentEditedEntryId),
-                    forManga = forManga
+                    initialValues = editorBase,
+                    forManga = forManga,
+                    saving = editorSaving,
+                    saveConflict = editorSaveResult == EditorSaveResult.Conflict,
+                    saveFailed = editorSaveResult == EditorSaveResult.Failed,
                 )
             }
             ManageTagsModal(
@@ -250,6 +277,7 @@ fun EntriesScreen(
                     },
                     groupByStatus = groupByStatus,
                     searching = query.isNotEmpty(),
+                    quickProgress = quickProgress,
                     filterState = filterState,
                     forManga = forManga
                 )
@@ -316,6 +344,73 @@ private fun sortEntries(entries: List<Entry>, primarySortBy: SortingBy, sortType
 }
 
 @Composable
+private fun EntryQuickProgress(entry: Entry, forManga: Boolean, actions: QuickProgressActions) {
+    val data = entry.entryData
+    val unit = if (forManga) "chapter" else "episode"
+    var expanded by remember(data.trackingRevision, data.references) { mutableStateOf(false) }
+    var rows by remember(data.trackingRevision, data.references, expanded) { mutableStateOf<List<ReferenceEntity>?>(null) }
+    LaunchedEffect(expanded, data.trackingRevision, data.references) {
+        if (expanded) {
+            try {
+                rows = actions.parts(entry.id, data)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                rows = emptyList()
+            }
+        }
+    }
+    val change = actions.lastChange?.takeIf { it.entryId == entry.id }
+    val partKind = if (forManga) "Part" else "Season"
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (data.references.isEmpty()) {
+            TextButton(
+                onClick = { actions.increment(entry.id, data, null) },
+                enabled = !actions.busy && canIncrementProgress(data.episodesProgress, data.episodesTotal),
+            ) { Text("+1 entry $unit") }
+        } else {
+            Box {
+                TextButton(onClick = { expanded = true }, enabled = !actions.busy) { Text("+1 $unit…") }
+                DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                    data.references.forEachIndexed { index, reference ->
+                        val name = reference.note.trim().ifEmpty { reference.name.trim() }
+                        val label = "$partKind ${index + 1}" + if (name.isNotEmpty()) " · $name" else ""
+                        val row = rows?.getOrNull(index)
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val total = reference.total?.takeIf { it > 0 }?.toString() ?: "?"
+                                    Text("${reference.progress ?: 0} / $total ${unit}s")
+                                }
+                            },
+                            onClick = {
+                                expanded = false
+                                if (row != null) actions.increment(entry.id, data, row)
+                            },
+                            enabled = !actions.busy && row != null &&
+                                canIncrementProgress(reference.progress, reference.total),
+                        )
+                    }
+                    when {
+                        rows == null -> Text("Loading progress…", Modifier.padding(8.dp))
+                        rows?.size != data.references.size -> Text("Progress unavailable. Reopen to retry.", Modifier.padding(8.dp))
+                    }
+                }
+            }
+        }
+        if (change != null) {
+            val scope = if (change.partId == null) "Entry" else partKind
+            Text("$scope progress: ${change.progress}", style = Typography.bodySmall)
+            TextButton(onClick = actions::undo, enabled = !actions.busy) { Text("Undo") }
+        }
+    }
+}
+
+@Composable
 private fun FilterInfo(
     filteredCount: Int,
     hiddenCount: Int,
@@ -347,6 +442,7 @@ private fun EntryGrid(
     searching: Boolean,
     onEdit: (Int) -> Unit,
     onDelete: (Int) -> Unit,
+    quickProgress: QuickProgressActions,
     filterState: AnimeFilterState,
     forManga: Boolean
 ) {
@@ -380,13 +476,18 @@ private fun EntryGrid(
                     Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(cardSpacing)) {
                         Spacer(Modifier.width(cardSpacing))
                         rowEntries.forEach { entry ->
-                            EntryCard(
-                                entry = entry,
-                                onEdit = { onEdit(entry.id) },
-                                onDelete = { onDelete(entry.id) },
-                                forManga = forManga,
-                                cardWidth = cardWidth
-                            )
+                            key(entry.id) {
+                                EntryCard(
+                                    entry = entry,
+                                    onEdit = { onEdit(entry.id) },
+                                    onDelete = { onDelete(entry.id) },
+                                    forManga = forManga,
+                                    cardWidth = cardWidth,
+                                    progressActions = {
+                                        EntryQuickProgress(entry, forManga, quickProgress)
+                                    }
+                                )
+                            }
                             Spacer(Modifier.width(cardSpacing))
                         }
                         repeat(columns - rowEntries.size) { Spacer(Modifier.width(cardWidth + cardSpacing)) }

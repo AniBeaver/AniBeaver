@@ -15,7 +15,6 @@ import org.anibeaver.anibeaver.core.ExportController
 import org.anibeaver.anibeaver.core.ImageController
 import org.anibeaver.anibeaver.core.LibraryRestorePreview
 import org.anibeaver.anibeaver.core.supportsPortableArtwork
-import org.anibeaver.anibeaver.db.applyLibraryRestore
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.FilterData
@@ -29,19 +28,27 @@ import org.anibeaver.anibeaver.core.sync.AniListImportRow
 import org.anibeaver.anibeaver.core.sync.LocalPart
 import org.anibeaver.anibeaver.core.sync.MediaKind
 import org.anibeaver.anibeaver.core.sync.MediaKey
+import org.anibeaver.anibeaver.db.progressKey
 import org.anibeaver.anibeaver.db.createStandaloneTag
 import org.anibeaver.anibeaver.db.daos.TagDao
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
 import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
+import org.anibeaver.anibeaver.db.entities.toReference
 import org.anibeaver.anibeaver.db.getRoomDatabase
 import org.anibeaver.anibeaver.db.readLibrarySnapshot
-import org.anibeaver.anibeaver.db.saveEntry
+import org.anibeaver.anibeaver.db.applyLibraryRestore
+import org.anibeaver.anibeaver.db.saveEditorEntry
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.modals.defaultFilterData
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.nio.file.Path
+
+// Covers Room commits and publication to the shared EntriesController cache.
+internal val libraryWriteLock = Mutex()
+
+internal enum class EditorSaveResult { Saved, Conflict, Failed }
 
 class AnimeViewModel(
 ) : ViewModel(), KoinComponent {
@@ -50,7 +57,11 @@ class AnimeViewModel(
     val animeDao = database.getDao()
     private val tagDao: TagDao = database.tagDao()
     private val referenceDao = database.referenceDao()
-    private val artworkRestoreLock = Mutex()
+    private val artworkRestoreLock = libraryWriteLock
+
+    internal suspend fun entryTrackingRevision(entryId: Int) = animeDao.trackingRevision(progressKey(entryId, null))
+
+    internal suspend fun <T> withLibraryWrite(block: suspend () -> T): T = libraryWriteLock.withLock { block() }
 
     val entryController = EntriesController
 
@@ -83,7 +94,7 @@ class AnimeViewModel(
     }
 
     fun saveAnimeEntry() {
-        viewModelScope.launch {
+        editLibrary {
             val entryId = animeDao.upsert(
                 AnimeEntryEntity(
                     animeName = "Plastic Memories",
@@ -98,12 +109,23 @@ class AnimeViewModel(
                     title = "Plastic Memories",
                     episodesProgress = 12,
                     episodesTotal = 24,
+                    trackingRevision = entryTrackingRevision(entryId.toInt()),
                 )
             )
         }
     }
 
-    fun upsertAnimeEntry(entryId: Int?, entryData: EntryData) {
+    internal fun upsertAnimeEntry(
+        entryId: Int?,
+        entryData: EntryData,
+        onComplete: (EditorSaveResult) -> Unit = {
+            when (it) {
+                EditorSaveResult.Saved -> Unit
+                EditorSaveResult.Conflict -> showAlert("This entry changed while you were editing.")
+                EditorSaveResult.Failed -> showAlert("Could not save the entry. No library changes were saved.")
+            }
+        },
+    ) {
         editLibrary {
             val allTagIds = (entryData.tagIds + entryData.studioIds + entryData.authorIds + entryData.genreIds).distinct()
             val currentData = allTagIds.fold(entryData) { draft, id ->
@@ -141,6 +163,7 @@ class AnimeViewModel(
             )
             val referenceEntities = entryData.references.mapIndexed { index, ref ->
                 ReferenceEntity(
+                    id = ref.persistedId,
                     entryId = 0,
                     note = ref.note,
                     anilistId = ref.alId,
@@ -152,24 +175,31 @@ class AnimeViewModel(
                     status = ref.status?.id,
                 )
             }
-            val dbEntryId = try {
-                database.saveEntry(entity, tagsToUpsert, referenceEntities)
+            val saved = try {
+                database.saveEditorEntry(entity, tagsToUpsert, referenceEntities, entryData.trackingRevision)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                showAlert("Could not save the entry. No library changes were saved.")
+                onComplete(EditorSaveResult.Failed)
+                return@editLibrary
+            }
+            if (saved == null) {
+                onComplete(EditorSaveResult.Conflict)
                 return@editLibrary
             }
 
-            EntriesController.updateEntry(dbEntryId, currentData)
+            EntriesController.updateEntry(saved.id, currentData.copy(
+                trackingRevision = saved.revision, references = saved.references.map(ReferenceEntity::toReference),
+            ))
             EntriesController.entriesVersion++ // resort
+            onComplete(EditorSaveResult.Saved)
         }
     }
 
     fun deleteAnimeEntry(entryId: Int?) {
         if (entryId == null) return
 
-        viewModelScope.launch {
+        editLibrary {
             animeDao.deleteById(entryId.toLong())
             EntriesController.deleteEntry(entryId)
         }
@@ -222,7 +252,7 @@ class AnimeViewModel(
     }
 
     fun deleteAllEntries() {
-        viewModelScope.launch {
+        editLibrary {
             animeDao.deleteAll()
             EntriesController.clearAllEntries()
         }
@@ -314,18 +344,7 @@ class AnimeViewModel(
         for (entry in entries) {
             if (EntriesController.entries.any { it.id == entry.id }) continue
             val relation = tagsByEntry[entry.id]
-            val references = referenceDao.getByEntryId(entry.id).map {
-                println("[DEBUG] Loading reference: note='${it.note}', alId='${it.anilistId}', name='${it.name}'")
-                org.anibeaver.anibeaver.core.datastructures.Reference(
-                    note = it.note,
-                    alId = it.anilistId,
-                    name = it.name,
-                    isPriority = it.isPriority,
-                    progress = it.progress,
-                    total = it.total,
-                    status = it.status?.let(Status::fromId),
-                )
-            }
+            val references = referenceDao.getByEntryId(entry.id).map(ReferenceEntity::toReference)
             EntriesController.addEntry(
                 entry.id,
                 EntryData(
@@ -355,7 +374,8 @@ class AnimeViewModel(
                     episodesProgress = entry.episodesProgress,
                     rewatches = entry.rewatches,
                     type = org.anibeaver.anibeaver.core.datastructures.EntryType.fromId(entry.type) ?: EntryData().type,
-                    references = references
+                    references = references,
+                    trackingRevision = entryTrackingRevision(entry.id),
                 )
             )
         }

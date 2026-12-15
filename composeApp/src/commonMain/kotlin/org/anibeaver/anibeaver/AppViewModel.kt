@@ -6,6 +6,7 @@ import androidx.room.RoomDatabase
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.ExportController
 import org.anibeaver.anibeaver.core.SettingsController
@@ -13,8 +14,11 @@ import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.db.AppDatabase
 import org.anibeaver.anibeaver.db.daos.TagDao
+import org.anibeaver.anibeaver.db.entities.toReference
 import org.anibeaver.anibeaver.db.getRoomDatabase
 import org.anibeaver.anibeaver.db.readLibrarySnapshot
+import org.anibeaver.anibeaver.db.progressKey
+import org.anibeaver.anibeaver.ui.libraryWriteLock
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -31,8 +35,10 @@ class AppViewModel(
     init {
         viewModelScope.launch {
             SettingsController.loadSettings()
-            loadTags()
-            getAnimeEntries()
+            libraryWriteLock.withLock {
+                loadTags()
+                getAnimeEntries()
+            }
             performAutoBackup()
             startPeriodicBackup()
         }
@@ -59,17 +65,7 @@ class AppViewModel(
         for (entry in entries) {
             if (entryController.entries.any { it.id == entry.id }) continue
             val relation = tagsByEntry[entry.id]
-            val references = referenceDao.getByEntryId(entry.id).map {
-                Reference(
-                    note = it.note,
-                    alId = it.anilistId,
-                    name = it.name,
-                    isPriority = it.isPriority,
-                    progress = it.progress,
-                    total = it.total,
-                    status = it.status?.let(Status::fromId),
-                )
-            }
+            val references = referenceDao.getByEntryId(entry.id).map { it.toReference() }
 
             entryController.addEntry(
                 entry.id,
@@ -90,7 +86,8 @@ class AppViewModel(
                     episodesProgress = entry.episodesProgress,
                     rewatches = entry.rewatches,
                     type = EntryType.fromId(entry.type) ?: EntryData().type,
-                    references = references
+                    references = references,
+                    trackingRevision = animeDao.trackingRevision(progressKey(entry.id, null)),
                 )
             )
         }

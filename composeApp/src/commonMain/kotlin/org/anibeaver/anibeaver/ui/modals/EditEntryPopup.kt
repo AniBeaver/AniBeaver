@@ -42,7 +42,10 @@ fun EditEntryPopup(
     forceShowAutofillPopup: Boolean,
     alIdToBePassed: String, //only if forceShowAutofillPopup
     initialValues: EntryData? = null,
-    forManga: Boolean
+    forManga: Boolean,
+    saving: Boolean = false,
+    saveConflict: Boolean = false,
+    saveFailed: Boolean = false,
 ) {
 
     var animeName: String? by remember(show) { mutableStateOf(initialValues?.title ?: "") }
@@ -234,12 +237,12 @@ fun EditEntryPopup(
                         )
                     )
                 },
-                enabled = !animeName.isNullOrBlank()
+                enabled = !animeName.isNullOrBlank() && !saving && !saveConflict
             ) {
-                Text(if (initialValues == null) "Create entry" else "Save changes")
+                Text(if (saving) "Saving…" else if (initialValues == null) "Create entry" else "Save changes")
             }
         }, dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Cancel") }
+            TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") }
         }, title = {
             val media = if (forManga) "manga" else "anime"
             Text(when {
@@ -248,6 +251,14 @@ fun EditEntryPopup(
                 else -> "Add $media manually"
             })
         }, text = {
+            if (saveConflict || saveFailed) {
+                Text(
+                    if (saveConflict) "This entry changed while you were editing. Your draft is still open."
+                    else "Could not save the entry. Your draft is still open.",
+                    color = MaterialTheme.colorScheme.error,
+                )
+                if (saveConflict) Text("Copy any edits you want to keep, then reopen the entry to edit its latest version.")
+            }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FlowRow(

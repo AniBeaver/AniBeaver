@@ -20,9 +20,11 @@ import org.anibeaver.anibeaver.db.entities.TagEntity
         AnimeEntryEntity::class,
         TagEntity::class,
         EntryTagEntity::class,
-        ReferenceEntity::class
+        ReferenceEntity::class,
+        QuickProgressGuard::class,
+        TrackingRevision::class,
     ],
-    version = 9
+    version = 10
 )
 @TypeConverters(DatabaseConverters::class)
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -170,12 +172,31 @@ internal val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
     }
 }
 
+private val MIGRATION_9_10 = object : androidx.room.migration.Migration(9, 10) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("CREATE TABLE QuickProgressGuard (targetKey TEXT NOT NULL PRIMARY KEY, token TEXT NOT NULL)")
+        connection.execSQL("CREATE TABLE TrackingRevision (targetKey TEXT NOT NULL PRIMARY KEY, token TEXT NOT NULL)")
+        connection.execSQL("INSERT INTO TrackingRevision SELECT 'entry:' || id, lower(hex(randomblob(16))) FROM AnimeEntryEntity")
+        for (field in listOf("progress", "status")) {
+            connection.execSQL("INSERT INTO TrackingRevision SELECT '$field:' || id, lower(hex(randomblob(16))) FROM ReferenceEntity")
+        }
+        installQuickProgressGuards(connection)
+        installTrackingRevisions(connection)
+    }
+}
+
 fun getRoomDatabase(
     builder: RoomDatabase.Builder<AppDatabase>
 ): AppDatabase {
     return builder
         .setDriver(BundledSQLiteDriver())
         .setQueryCoroutineContext(Dispatchers.IO)
-        .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
+        .addMigrations(MIGRATION_7_8, MIGRATION_8_9, MIGRATION_9_10)
+        .addCallback(object : RoomDatabase.Callback() {
+            override fun onCreate(connection: SQLiteConnection) {
+                installQuickProgressGuards(connection)
+                installTrackingRevisions(connection)
+            }
+        })
         .build()
 }

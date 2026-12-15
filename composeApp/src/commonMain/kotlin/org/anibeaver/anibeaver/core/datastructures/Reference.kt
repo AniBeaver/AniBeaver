@@ -9,4 +9,5 @@ data class Reference(
     val total: Int? = null,
     val status: Status? = null,
     internal val editorKey: String = java.util.UUID.randomUUID().toString(),
+    internal val persistedId: Long = 0,
 )

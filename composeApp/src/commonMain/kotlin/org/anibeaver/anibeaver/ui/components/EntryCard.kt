@@ -192,7 +192,8 @@ fun EntryCard(
     onEdit: () -> Unit = {},
     onDelete: () -> Unit = {},
     forManga: Boolean = false,
-    cardWidth: Dp = 380.dp
+    cardWidth: Dp = 380.dp,
+    progressActions: (@Composable () -> Unit)? = null,
 ) {
     val name = entry.entryData.title.toString()
     val description = entry.entryData.description
@@ -351,6 +352,11 @@ fun EntryCard(
                         }
                     }
                 }
+            }
+        }
+        if (progressActions != null) {
+            Box(Modifier.width(cardWidth).padding(horizontal = 10.dp, vertical = 2.dp)) {
+                progressActions()
             }
         }
     }

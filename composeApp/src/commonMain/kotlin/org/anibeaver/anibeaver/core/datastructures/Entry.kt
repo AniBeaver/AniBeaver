@@ -61,7 +61,8 @@ data class EntryData internal constructor(
     val episodesTotal: Int = 0,
     val episodesProgress: Int = 0,
     val rewatches: Int = 0,
-    val type: EntryType = EntryType.Anime
+    val type: EntryType = EntryType.Anime,
+    internal val trackingRevision: String? = null,
 )
 
 internal fun EntryData.withTagMembership(id: Int, type: TagType?): EntryData = copy(
