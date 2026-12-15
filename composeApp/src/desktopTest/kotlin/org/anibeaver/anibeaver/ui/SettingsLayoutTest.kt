@@ -66,7 +66,7 @@ class SettingsLayoutTest {
                 fun nodes(merged: Boolean = false) = owners.flatMap { it.getAllSemanticsNodes(mergingEnabled = merged) }
                 render()
                 val labels = nodes()
-                for (label in listOf("Export Entries", "Import Entries", "Open Data Folder", "Reset Settings",
+                for (label in listOf("Export Entries", "Import Entries", "Import MyAnimeList XML", "Open Data Folder", "Reset Settings",
                     "Clean Up Images", "Delete All Entries", "Create Backup Now", "No rating")) {
                     val node = labels.first { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
                     val layout = mutableListOf<TextLayoutResult>()

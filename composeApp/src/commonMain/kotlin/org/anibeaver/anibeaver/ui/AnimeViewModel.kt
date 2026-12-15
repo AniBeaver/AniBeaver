@@ -5,11 +5,13 @@ import androidx.lifecycle.viewModelScope
 import io.github.vinceglb.filekit.absolutePath
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.ExportController
 import org.anibeaver.anibeaver.core.ImageController
@@ -22,6 +24,10 @@ import org.anibeaver.anibeaver.core.datastructures.Status
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.core.datastructures.withTagMembership
 import org.anibeaver.anibeaver.db.AppDatabase
+import org.anibeaver.anibeaver.core.imports.MalExport
+import org.anibeaver.anibeaver.db.MalImportPreview
+import org.anibeaver.anibeaver.db.appendMalImport
+import org.anibeaver.anibeaver.db.previewMalImport
 import org.anibeaver.anibeaver.db.appendAniListAnime
 import org.anibeaver.anibeaver.db.previewAniListImport
 import org.anibeaver.anibeaver.core.sync.AniListImportRow
@@ -304,6 +310,23 @@ class AnimeViewModel(
     }
 
     internal suspend fun previewAniListAnime(rows: List<AniListImportRow>) = database.previewAniListImport(rows)
+
+    internal suspend fun previewMalFile(source: MalExport) = database.previewMalImport(source)
+
+    internal suspend fun applyMalFile(preview: MalImportPreview) = withLibraryWrite {
+        // Once confirmed, keep cache publication paired with the committed insert even if Settings closes.
+        withContext(NonCancellable) {
+            database.appendMalImport(preview).also { result ->
+                for ((id, row, revision) in result.added) {
+                    EntriesController.updateEntry(id, EntryData(
+                        title = row.title, releaseYear = "", status = row.status,
+                        episodesProgress = row.progress, episodesTotal = row.total,
+                        type = row.category, trackingRevision = revision,
+                    ))
+                }
+            }
+        }
+    }
 
     internal suspend fun importAniListAnime(rows: List<AniListImportRow>): Int = artworkRestoreLock.withLock {
         val added = database.appendAniListAnime(rows)

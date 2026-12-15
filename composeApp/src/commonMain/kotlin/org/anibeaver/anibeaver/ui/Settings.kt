@@ -11,8 +11,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.*
+import org.anibeaver.anibeaver.core.imports.MalExportException
+import org.anibeaver.anibeaver.core.imports.chooseMalExport
+import org.anibeaver.anibeaver.db.MalImportPreview
 import org.anibeaver.anibeaver.db.RecoveryBackupFailedException
 import org.anibeaver.anibeaver.db.RestoreRolledBackException
 import org.anibeaver.anibeaver.ui.components.ColorPicker
@@ -21,6 +25,7 @@ import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.showConfirmation
 import org.anibeaver.anibeaver.ui.modals.WatchlistPreviewDialog
 import org.anibeaver.anibeaver.ui.modals.AniListLibraryDialog
+import org.anibeaver.anibeaver.ui.modals.MalImportDialog
 import org.anibeaver.anibeaver.ui.theme.Typography
 
 @Composable
@@ -36,6 +41,12 @@ fun SettingsScreen(
 
     var restorePreview by remember { mutableStateOf<LibraryRestorePreview?>(null) }
     var inspectingRestore by remember { mutableStateOf(false) }
+    var malPreview by remember { mutableStateOf<MalImportPreview?>(null) }
+    var inspectingMal by remember { mutableStateOf(false) }
+    val canChooseImport = !inspectingRestore && restorePreview == null && !inspectingMal && malPreview == null
+    malPreview?.let { preview ->
+        MalImportDialog(preview, onDismiss = { malPreview = null }, apply = viewModel::applyMalFile)
+    }
     val recoveryUnavailableReason = ExportController.recoveryUnavailableReason
     restorePreview?.let { preview ->
         LibraryRestoreFlow(
@@ -127,7 +138,7 @@ fun SettingsScreen(
                     Text("Export Entries")
                 }
 
-                Button(enabled = !inspectingRestore && restorePreview == null, onClick = {
+                Button(enabled = canChooseImport, onClick = {
                     inspectingRestore = true
                     coroutineScope.launch {
                         try {
@@ -145,6 +156,24 @@ fun SettingsScreen(
             }
             Text("Choose a backup to preview a full library replacement. Nothing changes until you confirm.")
             if (recoveryUnavailableReason != null) Text(recoveryUnavailableReason)
+            OutlinedButton(enabled = canChooseImport, onClick = {
+                if (inspectingRestore || inspectingMal) return@OutlinedButton
+                inspectingMal = true
+                coroutineScope.launch {
+                    try {
+                        malPreview = chooseMalExport()?.let { viewModel.previewMalFile(it) }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: MalExportException) {
+                        showAlert(e.message ?: "Could not read the MyAnimeList export.")
+                    } catch (_: Exception) {
+                        showAlert("Could not inspect the MyAnimeList XML file.")
+                    } finally {
+                        inspectingMal = false
+                    }
+                }
+            }) { Text(if (inspectingMal) "Inspecting XML…" else "Import MyAnimeList XML") }
+            Text("Preview anime and manga from a MyAnimeList export and add only missing entries.")
         }
 
         SettingsSection("Backups") {
