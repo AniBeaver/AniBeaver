@@ -114,8 +114,8 @@ android {
         applicationId = "org.anibeaver.anibeaver"
         minSdk = libs.versions.android.minSdk.get().toInt()
         targetSdk = libs.versions.android.targetSdk.get().toInt()
-        versionCode = 1
-        versionName = "0.3.0"
+        versionCode = 2
+        versionName = "0.4.0"
     }
     packaging {
         resources {
@@ -161,7 +161,7 @@ compose.desktop {
 
 
             packageName = "AniBeaver"
-            packageVersion = "0.3.0"
+            packageVersion = "0.4.0"
 
             modules("java.instrument", "java.management", "jdk.unsupported")
 
@@ -173,7 +173,8 @@ compose.desktop {
 
             macOS {
                 bundleID = "org.anibeaver.anibeaver"
-                packageVersion = "1.3.0"
+                // Keep the macOS package version increasing from the existing 1.3.0.
+                packageVersion = "1.4.0"
                 iconFile.set(project.file("src/desktopMain/resources/abvr_icon.icns"))
             }
 
