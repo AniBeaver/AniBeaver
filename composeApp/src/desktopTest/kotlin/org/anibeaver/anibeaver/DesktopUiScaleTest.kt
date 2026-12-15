@@ -3,8 +3,17 @@ package org.anibeaver.anibeaver
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import androidx.compose.ui.unit.Density
 
 class DesktopUiScaleTest {
+    @Test
+    fun fractionalOverrideUsesExactContentDensityWithoutChangingFontPreference() {
+        val density = desktopContentDensity(Density(2f, 1.2f), 1.5f)
+        assertEquals(1.5f, density.density)
+        assertEquals(1.2f, density.fontScale)
+        assertEquals(Density(2f, 1.2f), desktopContentDensity(Density(2f, 1.2f), null))
+    }
+
     @Test
     fun explicitScaleWinsOverHyprland() {
         assertEquals(

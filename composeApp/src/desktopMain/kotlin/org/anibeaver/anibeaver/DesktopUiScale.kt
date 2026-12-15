@@ -1,5 +1,6 @@
 package org.anibeaver.anibeaver
 
+import androidx.compose.ui.unit.Density
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
@@ -15,18 +16,21 @@ import kotlinx.serialization.json.intOrNull
 private const val JAVA_SCALE = "sun.java2d.uiScale"
 private const val JAVA_SCALE_ENABLED = "sun.java2d.uiScale.enabled"
 
-internal fun configureDesktopUiScale() {
+internal fun configureDesktopUiScale(): Float? {
     val os = System.getProperty("os.name")
-    if (os != "Linux") return
+    if (os != "Linux") return null
 
     val javaScale = System.getProperty(JAVA_SCALE)
     val javaScaleEnabled = System.getProperty(JAVA_SCALE_ENABLED)
-    val scale = desktopUiScale(os, javaScale, javaScaleEnabled, System.getenv(), ::queryHyprland)
+    val environment = System.getenv()
+    val fractionalScale = fractionalContentScale(os, javaScale, javaScaleEnabled, environment)
+    val scale = if (fractionalScale != null) "1" else desktopUiScale(os, javaScale, javaScaleEnabled, environment, ::queryHyprland)
     if (scale != null || javaScale != null || (javaScaleEnabled != null && javaScaleEnabled != "true")) {
         // Skiko's Linux DPI setup can overwrite both Java properties.
         System.setProperty("skiko.linux.autodpi", "false")
     }
     if (scale != null) System.setProperty(JAVA_SCALE, scale)
+    return fractionalScale
 }
 
 internal fun desktopUiScale(
@@ -57,6 +61,14 @@ internal fun desktopUiScale(
 private fun scaleForAwt(scale: Double?): String? = scale
     ?.takeIf { it in 1.0..4.0 }
     ?.roundToInt()?.toString()
+
+internal fun fractionalContentScale(os: String, javaScale: String?, javaScaleEnabled: String?, env: Map<String, String>): Float? {
+    if (os != "Linux" || javaScale != null || (javaScaleEnabled != null && javaScaleEnabled != "true")) return null
+    return env["ANIBEAVER_UI_SCALE"]?.trim()?.toFloatOrNull()?.takeIf { it in 1f..4f && it % 1f != 0f }
+}
+
+internal fun desktopContentDensity(density: Density, scale: Float?): Density =
+    if (scale == null) density else Density(scale, density.fontScale)
 
 private fun parseJson(output: String?) = try {
     output?.let(Json::parseToJsonElement)
