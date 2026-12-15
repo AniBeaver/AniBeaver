@@ -25,7 +25,7 @@ class Entry internal constructor(
             return false
         } //FIXME: for now, 0 year means undefined, so true for all filters - but maybe add better constraints (UI/core)
 
-        val minRating: Float = (filterData.minRating ?: -1) as Float
+        val minRating = filterData.minRating ?: -Float.MAX_VALUE
         val maxRating = filterData.maxRating ?: Float.MAX_VALUE
         if (entryData.rating < minRating || entryData.rating > maxRating) return false
 
