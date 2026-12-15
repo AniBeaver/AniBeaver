@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
@@ -27,7 +28,6 @@ import org.anibeaver.anibeaver.core.SettingsController
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.Art
 import org.anibeaver.anibeaver.core.datastructures.Entry
-import org.anibeaver.anibeaver.ui.ImageInput
 import org.anibeaver.anibeaver.ui.components.tag_chips.TagChip
 import kotlin.math.round
 
@@ -160,6 +160,33 @@ fun BannerBackground(
 
 
 @Composable
+private fun EntryCardCover(art: Art, modifier: Modifier = Modifier) {
+    var coverFile by remember { mutableStateOf<PlatformFile?>(null) }
+    LaunchedEffect(art) { coverFile = ImageController.ensureImageExists(art) }
+
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        val file = coverFile
+        if (file == null) {
+            Box(Modifier.matchParentSize().background(Color(0xFF1A1A1A)))
+        } else {
+            AsyncImage(
+                file = file,
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.matchParentSize().blur(16.dp),
+            )
+            Box(Modifier.matchParentSize().background(Color(0x66000000)))
+            AsyncImage(
+                file = file,
+                contentDescription = null,
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.matchParentSize(),
+            )
+        }
+    }
+}
+
+@Composable
 fun EntryCard(
     entry: Entry,
     onEdit: () -> Unit = {},
@@ -224,18 +251,12 @@ fun EntryCard(
                 ) {
                     Spacer(modifier = Modifier.width(6.dp))
 
-                    Box(
+                    EntryCardCover(
+                        art = entry.entryData.coverArt,
                         modifier = Modifier
                             .size(width = 62.dp, height = 94.dp)
                             .padding(top = 6.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        ImageInput(
-                            modifier = Modifier.size(width = 62.dp, height = 94.dp),
-                            art = entry.entryData.coverArt,
-                            onClick = { /* TODO */ }
-                        )
-                    }
+                    )
 
                     Spacer(modifier = Modifier.width(12.dp))
 
@@ -248,7 +269,7 @@ fun EntryCard(
                                 .verticalScroll(scrollState),
                             verticalArrangement = Arrangement.Top
                         ) {
-                            val year = entry.entryData.releaseYear
+                            val year = entry.entryData.releaseYear.trim().takeIf { it.isNotEmpty() }
                             val status = entry.entryData.status.toString()
                             val schedule = entry.entryData.releasingEvery.toString()
                             val epsProgress = entry.entryData.episodesProgress
@@ -259,7 +280,8 @@ fun EntryCard(
                             val progressLabel = if (epsTotal == 0) "$epsProgress / ?" else "$epsProgress/$epsTotal"
 
                             Text(
-                                "$progressLabel $unitLabel (${rewatches}x $rereadLabel) • $year • $schedule • [$status]",
+                                listOfNotNull("$progressLabel $unitLabel (${rewatches}x $rereadLabel)", year, schedule, "[$status]")
+                                    .joinToString(" • "),
                                 fontSize = 11.sp,
                                 color = Color.White.copy(alpha = 0.9f),
                                 maxLines = 1,
