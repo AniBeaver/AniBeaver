@@ -111,10 +111,15 @@ class CommandPaletteTest {
     fun libraryCardEditorKeepsTheShortcutInItsOwnFocusLayer() = withApp {
         clickDescription("Edit")
         focusField("Anime Name")
+        assertFieldValue("Anime Name", "Starry Evening")
+        // Control+K may delete text to the end of the line in a macOS editor.
+        // The palette must not intercept it, but the editor owns its effect.
         press(Key.K, ctrl = true)
         assertNoText("Command palette")
         assertFocusedField("Anime Name")
-        assertFieldValue("Anime Name", "Starry Evening")
+        press(Key.K, meta = true)
+        assertNoText("Command palette")
+        assertFocusedField("Anime Name")
     }
 
     @Test
