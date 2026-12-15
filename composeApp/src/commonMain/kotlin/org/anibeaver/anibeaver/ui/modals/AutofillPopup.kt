@@ -141,8 +141,7 @@ fun AutofillPopup(
         autofillData?.let { listOf(it.name_en, it.name_rm, it.name_jp).filter { name -> name.isNotBlank() }.distinct() }
             ?: emptyList()
 
-    AlertDialog(
-        modifier = Modifier.width(600.dp),
+    AutofillDialog(
         onDismissRequest = onDismiss,
         confirmButton = {
 
@@ -181,7 +180,6 @@ fun AutofillPopup(
         title = { Text(if (forManga) "AniList references & autofill" else "Seasons & AniList") },
         text = {
             Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.Start
             ) {
@@ -322,6 +320,61 @@ fun AutofillPopup(
             }
         }
     )
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun AutofillDialog(
+    onDismissRequest: () -> Unit,
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable () -> Unit,
+) {
+    BasicAlertDialog(onDismissRequest = onDismissRequest, modifier = Modifier.width(600.dp)) {
+        BoxWithConstraints {
+            val short = maxHeight < 240.dp
+            val horizontalPadding = if (short) 12.dp else 24.dp
+            val verticalPadding = if (short) 8.dp else 24.dp
+            val heading: @Composable () -> Unit = {
+                CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
+                    ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
+                }
+            }
+            Surface(
+                shape = AlertDialogDefaults.shape,
+                color = AlertDialogDefaults.containerColor,
+                tonalElevation = AlertDialogDefaults.TonalElevation,
+            ) {
+                Column(Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding)) {
+                    if (!short) {
+                        heading()
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    // Keep the footer visible. On short windows, let the heading scroll too
+                    // so a wrapped footer does not squeeze the body to a sliver.
+                    Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                        if (short) {
+                            heading()
+                            Spacer(Modifier.height(4.dp))
+                        }
+                        CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
+                            ProvideTextStyle(MaterialTheme.typography.bodyMedium, text)
+                        }
+                    }
+                    Spacer(Modifier.height(if (short) 4.dp else 24.dp))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(if (short) 0.dp else 12.dp),
+                    ) {
+                        dismissButton()
+                        confirmButton()
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
