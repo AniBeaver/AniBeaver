@@ -14,6 +14,7 @@ import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.db.AppDatabase
 import org.anibeaver.anibeaver.db.daos.TagDao
 import org.anibeaver.anibeaver.db.getRoomDatabase
+import org.anibeaver.anibeaver.db.readLibrarySnapshot
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 
@@ -94,13 +95,8 @@ class AppViewModel(
 
     private suspend fun performAutoBackup() {
         try {
-            val entries = animeDao.getAll()
-            val referencesMap = entries.associate { entry ->
-                entry.id to referenceDao.getByEntryId(entry.id)
-            }
-            val tags = tagDao.getAllTags()
-
-            ExportController.autoBackupIfNeeded(entries, referencesMap, tags)
+            val (entries, references, tags) = database.readLibrarySnapshot()
+            ExportController.autoBackupIfNeeded(entries, references, tags)
         } catch (e: Exception) {
             e.printStackTrace()
         }

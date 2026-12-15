@@ -23,6 +23,23 @@ import kotlin.test.assertFailsWith
 
 class TagPersistenceTest {
     @Test
+    fun backupUsesLiveTagLinksAndCategoriesRatherThanStaleEntryColumns() = withDatabaseFile { path ->
+        val retired = TagEntity(1, "Retired", "#ffffff", TagType.GENRE)
+        val kept = TagEntity(2, "Kept", "#ffffff", TagType.GENRE)
+        val entry = AnimeEntryEntity(id = 1, animeName = "Original", genreTagIds = listOf(1, 2))
+        withOpenDatabase(path) { db ->
+            db.saveEntry(entry, listOf(retired, kept), emptyList())
+            db.tagDao().deleteTag(retired)
+            db.tagDao().upsertTag(kept.copy(type = TagType.STUDIO))
+        }
+        withOpenDatabase(path) { db ->
+            val snapshot = db.readLibrarySnapshot()
+            assertEquals(listOf(entry.copy(genreTagIds = emptyList(), studioTagIds = listOf(2))), snapshot.entries)
+            assertEquals(listOf(kept.copy(type = TagType.STUDIO)), snapshot.tags)
+        }
+    }
+
+    @Test
     fun failedEntryEditRollsBackTitleTagsAndReferences() = withDatabaseFile { path ->
         val oldTag = TagEntity(1, "Old", "#ffffff", TagType.GENRE)
         val newTag = TagEntity(2, "New", "#ffffff", TagType.GENRE)

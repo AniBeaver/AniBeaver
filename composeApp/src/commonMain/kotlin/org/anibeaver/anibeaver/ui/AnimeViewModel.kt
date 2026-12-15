@@ -22,6 +22,7 @@ import org.anibeaver.anibeaver.db.entities.EntryTagEntity
 import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
 import org.anibeaver.anibeaver.db.getRoomDatabase
+import org.anibeaver.anibeaver.db.readLibrarySnapshot
 import org.anibeaver.anibeaver.db.restoreLibrary
 import org.anibeaver.anibeaver.db.saveEntry
 import org.anibeaver.anibeaver.ui.components.showAlert
@@ -248,23 +249,13 @@ class AnimeViewModel(
 
     //TODO: is this all (IMPORT/EXPORT funct) really supposed to be here? Maybe ExportController instead
     suspend fun exportEntries(): String? {
-        val entries = animeDao.getAll()
-        val referencesMap = entries.associate { entry ->
-            entry.id to referenceDao.getByEntryId(entry.id)
-        }
-        val tags = tagDao.getAllTags()
-
-        return ExportController.exportToFile(entries, referencesMap, tags)
+        val (entries, references, tags) = database.readLibrarySnapshot()
+        return ExportController.exportToFile(entries, references, tags)
     }
 
     suspend fun createBackup() {
-        val entries = animeDao.getAll()
-        val referencesMap = entries.associate { entry ->
-            entry.id to referenceDao.getByEntryId(entry.id)
-        }
-        val tags = tagDao.getAllTags()
-
-        ExportController.createBackup(entries, referencesMap, tags)
+        val (entries, references, tags) = database.readLibrarySnapshot()
+        ExportController.createBackup(entries, references, tags)
     }
 
     suspend fun importEntries(): Result<Unit> {
