@@ -1,0 +1,48 @@
+name: Desktop CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86_64
+            runner: ubuntu-24.04
+          - platform: macOS Intel
+            runner: macos-15-intel
+          - platform: macOS Apple Silicon
+            runner: macos-15
+          - platform: Windows x86_64
+            runner: windows-2025
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      # Compose builds the Linux application image, macOS DMG, or Windows MSI/EXE.
+      - name: Test and package desktop (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: ./gradlew --no-daemon :composeApp:desktopTest :composeApp:packageDistributionForCurrentOS
+
+      - name: Test and package desktop (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: gradlew.bat --no-daemon :composeApp:desktopTest :composeApp:packageDistributionForCurrentOS
