@@ -22,7 +22,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.*
 import org.anibeaver.anibeaver.core.datastructures.*
@@ -46,6 +51,7 @@ fun EditEntryPopup(
     saving: Boolean = false,
     saveConflict: Boolean = false,
     saveFailed: Boolean = false,
+    chooseArtwork: suspend () -> Art? = ImageController::chooseAndResaveNewArt,
 ) {
 
     var animeName: String? by remember(show) { mutableStateOf(initialValues?.title ?: "") }
@@ -147,6 +153,8 @@ fun EditEntryPopup(
             if (selection.cover != null && selection.cover.isNotBlank()) {
                 coverArt = ImageController.downloadNewArt(selection.cover)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             showAlert("Failed to download cover image: ${e.message ?: "Unknown error"}")
         }
@@ -155,6 +163,8 @@ fun EditEntryPopup(
             if (selection.banner != null && selection.banner.isNotBlank()) {
                 bannerArt = ImageController.downloadNewArt(selection.banner)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             showAlert("Failed to download banner image: ${e.message ?: "Unknown error"}")
         }
@@ -168,6 +178,32 @@ fun EditEntryPopup(
 
     if (show) {
         val coroutineScope = rememberCoroutineScope()
+        var artworkPending by remember { mutableStateOf(false) }
+
+        // Mark pending before launching so another click (including Save) cannot race the coroutine.
+        fun applyArtwork(block: suspend () -> Unit) {
+            if (artworkPending || saving) return
+            artworkPending = true
+            coroutineScope.launch {
+                try {
+                    block()
+                } finally {
+                    artworkPending = false
+                }
+            }
+        }
+
+        fun chooseLocalArtwork(apply: (Art) -> Unit) = applyArtwork {
+            try {
+                val artwork = chooseArtwork()
+                currentCoroutineContext().ensureActive()
+                artwork?.let(apply)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                showAlert("Could not attach artwork: ${failure.message ?: "Unknown error"}")
+            }
+        }
 
         AutofillPopup(
             show = showAutofillPopup,
@@ -188,7 +224,7 @@ fun EditEntryPopup(
             onConfirm = { selection ->
                 showAutofillPopup = false
                 selection?.let {
-                    coroutineScope.launch {
+                    applyArtwork {
                         try {
                             applyAutofillSelection(it)
                         } catch (_: TagIdExhaustedException) {
@@ -215,7 +251,7 @@ fun EditEntryPopup(
         EntryEditorDialog(confirmButton = {
             Button(
                 onClick = {
-
+                    if (artworkPending || saving || saveConflict || animeName.isNullOrBlank()) return@Button
                     onConfirm(
                         EntryData(
                             title = animeName,
@@ -238,7 +274,7 @@ fun EditEntryPopup(
                         )
                     )
                 },
-                enabled = !animeName.isNullOrBlank() && !saving && !saveConflict
+                enabled = !animeName.isNullOrBlank() && !saving && !saveConflict && !artworkPending
             ) {
                 Text(if (saving) "Saving…" else if (initialValues == null) "Create entry" else "Save changes")
             }
@@ -252,6 +288,7 @@ fun EditEntryPopup(
                 else -> "Add $media manually"
             })
         }, text = {
+            if (artworkPending) Text("Waiting for artwork…")
             if (saveConflict || saveFailed) {
                 Text(
                     if (saveConflict) "This entry changed while you were editing. Your draft is still open."
@@ -266,7 +303,7 @@ fun EditEntryPopup(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        OutlinedButton(onClick = { showAutofillPopup = true }) {
+                        OutlinedButton(onClick = { showAutofillPopup = true }, enabled = !artworkPending && !saving) {
                             Text(if (forManga) "AniList autofill" else "Seasons & AniList")
                         }
                         Text(
@@ -282,33 +319,21 @@ fun EditEntryPopup(
                     ) {
                         Column {
                             ImageInput(
-                                modifier = Modifier.size(width = 96.dp, height = 96.dp),
+                                modifier = Modifier.size(width = 96.dp, height = 96.dp)
+                                    .semantics { contentDescription = "Choose cover artwork" },
                                 imagePath = coverArt.localPath,
                                 onImagePathChange = { newPath ->
                                     coverArt = coverArt.copy(localPath = newPath)
                                 },
-                                onClick = {
-                                    coroutineScope.launch {
-                                        val newArt = ImageController.chooseAndResaveNewArt()
-                                        if (newArt != null) {
-                                            coverArt = newArt
-                                        }
-                                    }
-                                })
+                                onClick = { chooseLocalArtwork { coverArt = it } })
                             ImageInput(
-                                modifier = Modifier.size(width = 96.dp, height = 32.dp).padding(top = 8.dp),
+                                modifier = Modifier.size(width = 96.dp, height = 32.dp).padding(top = 8.dp)
+                                    .semantics { contentDescription = "Choose banner artwork" },
                                 imagePath = bannerArt.localPath,
                                 onImagePathChange = { newPath ->
                                     bannerArt = bannerArt.copy(localPath = newPath)
                                 },
-                                onClick = {
-                                    coroutineScope.launch {
-                                        val newArt = ImageController.chooseAndResaveNewArt()
-                                        if (newArt != null) {
-                                            bannerArt = newArt
-                                        }
-                                    }
-                                })
+                                onClick = { chooseLocalArtwork { bannerArt = it } })
                         }
                         Column(modifier = Modifier.widthIn(min = 144.dp).weight(1f)) {
                             animeName?.let { it1 ->

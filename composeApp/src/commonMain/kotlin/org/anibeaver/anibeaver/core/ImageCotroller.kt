@@ -1,142 +1,126 @@
 package org.anibeaver.anibeaver.core
 
 import io.github.vinceglb.filekit.*
-
+import io.ktor.client.HttpClient
+import io.ktor.client.engine.cio.CIO
+import io.ktor.client.plugins.HttpTimeout
+import io.ktor.client.request.prepareGet
+import io.ktor.client.statement.bodyAsChannel
+import io.ktor.http.isSuccess
+import io.ktor.utils.io.readRemaining
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.io.asInputStream
+import kotlinx.io.buffered
+import kotlinx.io.readByteArray
 import org.anibeaver.anibeaver.core.datastructures.Art
-import java.net.URL
-import java.util.*
+import java.io.File
+import java.io.IOException
+import java.net.URI
+import java.util.UUID
 
 object ImageController {
-    val filesDir = FileKit.filesDir
-    val imagesDir = filesDir / "images"
-
-    fun createImagesDir() {
-        FileController.createDirectory(imagesDir)
-    }
-
-    fun artFromImage(image: PlatformFile, source: String): Art {
-        return Art(
-            source = source, localPath = image.path
-        )
-    }
-
-    private fun getExtensionFromFile(image: PlatformFile): String {
-        return image.extension.takeIf { it.isNotBlank() }?.let { ".$it" } ?: ""
-    }
-
-    private fun getExtensionFromLink(link: String): String {
-        val path = URL(link).path
-        val idx = path.lastIndexOf('.')
-        return if (idx >= 0 && idx < path.length - 1) {
-            "." + path.substring(idx + 1)
-        } else {
-            ""
+    val imagesDir get() = FileKit.filesDir / "images"
+    private val artworkClient by lazy {
+        HttpClient(CIO) {
+            followRedirects = false
+            install(HttpTimeout) {
+                connectTimeoutMillis = 5_000
+                socketTimeoutMillis = 5_000
+                requestTimeoutMillis = 20_000
+            }
         }
     }
 
-    private fun getDestinationFile(extension: String): PlatformFile {
-        fun generateFilename(extension: String): PlatformFile {
-            val uuid = UUID.randomUUID().toString()
-            return imagesDir / "$uuid$extension"
-        }
-
-        var destination: PlatformFile
-        do {
-            destination = generateFilename(extension)
-        } while (destination.exists())
-        return destination
+    private fun imageExtension(extension: String): String {
+        val lower = extension.lowercase()
+        return if (lower in setOf("jpg", "jpeg", "png", "webp", "gif")) ".$lower" else ".img"
     }
 
     private suspend fun downloadImageBytes(link: String): ByteArray {
-        return withContext(Dispatchers.IO) {
-            URL(link).openStream().use { it.readBytes() }
-        }
-    }
-
-    private suspend fun downloadImageToPath(link: String, destinationPath: String): PlatformFile {
-        createImagesDir()
-        //TODO: seems like the downloaded images are very low res? !!!
-        val imageBytes = downloadImageBytes(link)
-        val destination = PlatformFile(destinationPath)
-        destination.write(imageBytes)
-        return destination
-    }
-
-    suspend fun chooseAndResaveNewArt(): Art? {
-        suspend fun resaveImage(image: PlatformFile): PlatformFile {
-            createImagesDir()
-
-            //if already in the directory
-            val parent = image.parent()
-            if (parent != null) {
-                if (parent.absolutePath() == imagesDir.absolutePath()) {
-                    return image
-                }
+        require(link.isRemoteArtwork()) { "Artwork must use an HTTP or HTTPS URL." }
+        return withTimeoutOrNull(20_000) {
+            artworkClient.prepareGet(link).execute { response ->
+                if (!response.status.isSuccess()) throw IOException("Artwork download failed (HTTP ${response.status.value}).")
+                val bytes = response.bodyAsChannel().readRemaining(MAX_IMAGE_BYTES.toLong() + 1).readByteArray()
+                if (bytes.size > MAX_IMAGE_BYTES) throw ArtworkSizeException()
+                bytes
             }
+        } ?: throw IOException("Artwork download timed out.")
+    }
 
-            val extension = getExtensionFromFile(image)
-            val destination = getDestinationFile(extension)
-            image.copyTo(destination)
-            return destination
+    suspend fun chooseAndResaveNewArt(): Art? = chooseAndResaveNewArt {
+        FileController.chooseFile(listOf("jpg", "jpeg", "png", "webp"))
+    }
+
+    internal suspend fun chooseAndResaveNewArt(choose: suspend () -> PlatformFile?): Art? {
+        val chosen = choose() ?: return null
+        return withContext(Dispatchers.IO) {
+            val bytes = chosen.withScopedAccess { selected ->
+                selected.source().buffered().asInputStream().use { it.readArtworkBytes() }
+            }
+            saveNewArt("custom", imageExtension(chosen.extension), bytes)
         }
-
-        val chosen = FileController.chooseFile(listOf("jpg", "jpeg", "png", "webp")) ?: return null
-
-        val resaved = resaveImage(chosen)
-        return artFromImage(resaved, "custom")
     }
 
     suspend fun downloadNewArt(link: String): Art {
-        if (link.isBlank()) {
-            return Art("empty", "")
-        }
-
-        createImagesDir()
+        if (link.isBlank()) return Art("empty", "")
         val imageBytes = downloadImageBytes(link)
-        val extension = getExtensionFromLink(link)
-        val destination = getDestinationFile(extension)
-        destination.write(imageBytes)
-        return artFromImage(destination, link)
+        return withContext(Dispatchers.IO) {
+            val extension = URI(link).path.orEmpty().substringAfterLast('/').substringAfterLast('.', "")
+            saveNewArt(link, imageExtension(extension), imageBytes)
+        }
+    }
+
+    private suspend fun saveNewArt(source: String, extension: String, bytes: ByteArray): Art {
+        val root = imagesDir
+        FileController.createDirectory(root)
+        val destination = root / "${UUID.randomUUID()}$extension"
+        writeNewImage(File(destination.absolutePath()), bytes)
+        return Art(source, destination.path)
+    }
+
+    private suspend fun writeNewImage(file: File, bytes: ByteArray) {
+        currentCoroutineContext().ensureActive()
+        if (!file.createNewFile()) throw IOException("Artwork destination already exists.")
+        try {
+            file.writeBytes(bytes)
+            currentCoroutineContext().ensureActive()
+        } catch (failure: Exception) {
+            file.delete()
+            throw failure
+        }
     }
 
     suspend fun ensureImageExists(art: Art): PlatformFile? {
-        if (art.localPath.isBlank()) {
-            return null
-        }
-
+        if (art.localPath.isBlank()) return null
         val localFile = PlatformFile(art.localPath)
+        if (localFile.exists()) return localFile
+        if (!art.source.isRemoteArtwork()) return null
 
-        if (localFile.exists()) {
-            return localFile
-        }
-
-        if (art.source.isNotBlank() && art.source != "custom" && art.source != "empty") { //redownload if needed
-            return try {
-                downloadImageToPath(art.source, art.localPath)
-            } catch (e: Exception) {
-                null //TODO: potentially alert user that the link should be re-set by re-pulling or manually downloading? Likely won't happen but still
+        return try {
+            val destination = File(art.localPath)
+            val managedDir = imagesDir
+            val managedRoot = withContext(Dispatchers.IO) { File(managedDir.absolutePath()).canonicalFile }
+            val isManaged = withContext(Dispatchers.IO) {
+                destination.parentFile?.canonicalFile == managedRoot && destination.canonicalFile.parentFile == managedRoot
             }
-        }
-
-        return null
-    }
-
-    fun cleanUpImagesDir(allUsedPaths: Set<String>) {
-        if (!imagesDir.exists()) {
-            return
-        }
-
-
-        val filesInDir = FileController.listFiles(imagesDir)
-
-        filesInDir.forEach { file ->
-            if (file.path !in allUsedPaths) {
-                FileController.deleteFile(file)
+            if (!isManaged) return null
+            val bytes = downloadImageBytes(art.source)
+            withContext(Dispatchers.IO) {
+                FileController.createDirectory(managedDir)
+                // A second view may have repaired the same file while we were downloading it.
+                if (!destination.exists()) writeNewImage(destination, bytes)
+                localFile
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
         }
     }
-
-
 }

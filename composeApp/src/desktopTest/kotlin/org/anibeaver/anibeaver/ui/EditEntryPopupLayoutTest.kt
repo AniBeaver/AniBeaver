@@ -14,11 +14,13 @@ import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.IntSize
 import io.github.vinceglb.filekit.FileKit
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import org.anibeaver.anibeaver.api.ApiHandler
 import org.anibeaver.anibeaver.api.DesktopApiAuthorizationHandler
 import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.EntryType
+import org.anibeaver.anibeaver.core.datastructures.Art
 import org.anibeaver.anibeaver.ui.modals.EditEntryPopup
 import org.anibeaver.anibeaver.ui.theme.AniBeaverTheme
 import org.jetbrains.skia.Surface
@@ -28,6 +30,49 @@ import org.koin.dsl.module
 import kotlin.test.*
 
 class EditEntryPopupLayoutTest {
+    @Test
+    fun saveWaitsForSelectedArtworkAndDoesNotAutoSubmit() {
+        val selection = CompletableDeferred<Art?>()
+        val artwork = Art("custom", "fixture.png")
+        withEditor(600, 600, chooseArtwork = { selection.await() }) {
+            chooseCover()
+            trySaveWhileArtworkPending()
+            assertNull(saved, "Save must not submit an older artwork value while the picker is pending")
+            selection.complete(artwork)
+            render()
+            assertNull(saved, "Finishing the artwork operation must not submit the entry")
+            activate("Save changes")
+            assertEquals(artwork, saved?.coverArt)
+        }
+    }
+
+    @Test
+    fun cancellingTheArtworkSelectionLetsTheUserSaveAgain() {
+        val selection = CompletableDeferred<Art?>()
+        withEditor(600, 600, chooseArtwork = { selection.await() }) {
+            chooseCover()
+            trySaveWhileArtworkPending()
+            assertNull(saved)
+            selection.complete(null)
+            render()
+            activate("Save changes")
+            assertEquals("", assertNotNull(saved).coverArt.localPath)
+        }
+    }
+
+    @Test
+    fun closingTheEditorDiscardsAnUnfinishedArtworkSelection() {
+        val selection = CompletableDeferred<Art?>()
+        withEditor(600, 600, chooseArtwork = { selection.await() }) {
+            chooseCover()
+            activate("Cancel")
+            assertFalse(isOpen)
+            selection.complete(Art("custom", "fixture.png"))
+            render()
+            assertNull(saved)
+        }
+    }
+
     @Test
     fun shortEditorCanReachDescriptionWithoutScrollingAwayActions() = withEditor(480, 180) {
         assertLabelFits("Seasons & AniList")
@@ -89,17 +134,21 @@ class EditEntryPopupLayoutTest {
         }
     }
 
-    private fun withEditor(width: Int, height: Int, forManga: Boolean = false, test: Editor.() -> Unit) {
+    private fun withEditor(
+        width: Int, height: Int, forManga: Boolean = false,
+        chooseArtwork: suspend () -> Art? = { error("Unexpected artwork picker") },
+        test: Editor.() -> Unit,
+    ) {
         FileKit.init(appId = "AniBeaver-EditEntryPopupLayoutTest")
         startKoin { modules(module { single { ApiHandler(DesktopApiAuthorizationHandler()) } }) }
         try {
-            Editor(width, height, forManga).use(test)
+            Editor(width, height, forManga, chooseArtwork).use(test)
         } finally {
             stopKoin()
         }
     }
 
-    private class Editor(val width: Int, val height: Int, forManga: Boolean) : AutoCloseable {
+    private class Editor(val width: Int, val height: Int, forManga: Boolean, chooseArtwork: suspend () -> Art?) : AutoCloseable {
         var saved: EntryData? = null
             private set
         private var show by mutableStateOf(true)
@@ -124,13 +173,13 @@ class EditEntryPopupLayoutTest {
                 type = if (forManga) EntryType.Manga else EntryType.Anime)
             scene.setContent {
                 AniBeaverTheme(darkTheme = true) {
-                    EditEntryPopup(show, { show = false }, { saved = it; show = false }, false, "", fixture, forManga)
+                    EditEntryPopup(show, { show = false }, { saved = it; show = false }, false, "", fixture, forManga, chooseArtwork = chooseArtwork)
                 }
             }
             render()
         }
 
-        private fun render() = repeat(5) {
+        fun render() = repeat(5) {
             time += 16_000_000L
             scene.render(surface.canvas.asComposeCanvas(), time)
         }
@@ -168,6 +217,20 @@ class EditEntryPopupLayoutTest {
             render()
             scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown))
             scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyUp))
+            render()
+        }
+
+        fun chooseCover() {
+            val button = nodes(merged = true).first {
+                it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Choose cover artwork") && it.visible()
+            }
+            assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
+            render()
+        }
+
+        fun trySaveWhileArtworkPending() {
+            val button = nodes(merged = true).first { it.hasText("Save changes") && it.visible() }
+            button.config.getOrNull(SemanticsActions.OnClick)?.action?.invoke()
             render()
         }
 

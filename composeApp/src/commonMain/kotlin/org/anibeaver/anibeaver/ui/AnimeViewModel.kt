@@ -282,9 +282,10 @@ class AnimeViewModel(
         ExportController.createBackup(entries, references, tags)
     }
 
-    suspend fun cleanUpUnusedArtwork() = artworkRestoreLock.withLock {
-        val usedPaths = animeDao.getAll().flatMap { listOf(it.coverArtLocalPath, it.bannerArtLocalPath) }.toSet()
-        ImageController.cleanUpImagesDir(usedPaths)
+    fun cleanUpUnusedArtwork(): String {
+        // Legacy exports can live outside the app, so neither the library nor the local
+        // backup directory is a complete inventory of references to these files.
+        return "No images were deleted. Older backups and exports may still need the original artwork files."
     }
 
     internal suspend fun inspectLibraryRestore() = ExportController.inspectRestoreFile()

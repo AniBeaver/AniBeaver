@@ -5,14 +5,29 @@ import java.nio.file.Path
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import java.nio.file.NoSuchFileException
 import java.nio.file.attribute.BasicFileAttributes
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.io.IOException
 import java.util.Base64
 import java.util.UUID
 
-private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
+internal const val MAX_IMAGE_BYTES = 10 * 1024 * 1024
 private const val MAX_TOTAL_BYTES = 64 * 1024 * 1024
 internal const val MAX_BACKUP_FILE_BYTES = 128 * 1024 * 1024
 internal expect val supportsPortableArtwork: Boolean
 internal class ArtworkBackupLimitException(message: String) : IllegalArgumentException(message)
+internal class ArtworkSizeException : IOException("Artwork exceeds the 10 MiB per-image limit.")
+
+internal fun InputStream.readArtworkBytes(): ByteArray {
+    val bytes = ByteArrayOutputStream()
+    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+    while (true) {
+        val count = read(buffer, 0, minOf(buffer.size, MAX_IMAGE_BYTES + 1 - bytes.size()))
+        if (count == -1) return bytes.toByteArray()
+        if (bytes.size() + count > MAX_IMAGE_BYTES) throw ArtworkSizeException()
+        bytes.write(buffer, 0, count)
+    }
+}
 private val assetKey = Regex("[a-f0-9-]{36}\\.(jpg|jpeg|png|webp|gif|img)")
 private val extensions = setOf("jpg", "jpeg", "png", "webp", "gif")
 
@@ -58,8 +73,11 @@ private fun ExportData.bundleArtwork(
         val file = resolve(path) ?: return ""
         return keysByPath.getOrPut(file) {
             val ext = file.fileName.toString().substringAfterLast('.', "").lowercase().takeIf { it in extensions } ?: "img"
-            val bytes = open(file).use { it.readNBytes(MAX_IMAGE_BYTES + 1) }
-            if (bytes.size > MAX_IMAGE_BYTES) throw ArtworkBackupLimitException("Artwork exceeds the per-image backup size limit.")
+            val bytes = try {
+                open(file).use { it.readArtworkBytes() }
+            } catch (_: ArtworkSizeException) {
+                throw ArtworkBackupLimitException("Artwork exceeds the per-image backup size limit.")
+            }
             total += bytes.size
             if (total > MAX_TOTAL_BYTES) throw ArtworkBackupLimitException("Artwork exceeds the total backup size limit.")
             val key = "${UUID.nameUUIDFromBytes(keySeed(file).encodeToByteArray())}.$ext"

@@ -300,15 +300,9 @@ fun SettingsScreen(
                 }
 
 
-                Button(onClick = {
-                    coroutineScope.launch {
-                        viewModel.cleanUpUnusedArtwork()
-                        showAlert("Cleaned up unused images!")
-                    }
-                }) {
+                Button(onClick = { showAlert(viewModel.cleanUpUnusedArtwork()) }) {
                     Text("Clean Up Images")
                 }
-
 
 
                 Button(onClick = {
