@@ -27,6 +27,10 @@ Any and all concerns/suggestions with functionality/user experience/potential bu
 
 With an authorized AniList client, launch with `ANIBEAVER_ENABLE_ANILIST_SYNC=1` to show Settings → AniList library. Enter the access token in the app (not on the command line); it is held only while the dialog is open. Pull anime list loads a preview of missing titles. Import appends them without overwriting any existing entry linked to the same AniList ID. To publish a linked season, select its pending change and review the old and new values before confirming. Publication changes progress and status only; if either side changed since preview, refresh before trying again. There is no background publishing or deletion. Local tags, artwork, grouping and manual entries are never sent.
 
+## Download a development build
+
+Open [Desktop CI](https://github.com/AniBeaver/AniBeaver/actions/workflows/desktop.yml), select the run for the commit you want, and download the artifact for Linux x86-64, macOS Intel (x86-64), macOS Apple Silicon (arm64), or Windows x86-64. Extract the GitHub ZIP and then the `.tar.gz` inside. Launch the app from its extracted folder; keep the bundled runtime alongside it. These are unsigned development bundles, not installers, and GitHub keeps them for 14 days.
+
 ## Linux desktop scaling
 
 If the interface is too small or too large, set `ANIBEAVER_UI_SCALE` for the launcher, for example `ANIBEAVER_UI_SCALE=1.5 ./AniBeaver`. On Linux, whole-number overrides scale the JVM window; fractional overrides scale Compose content without rounding. Explicit Java settings (`-Dsun.java2d.uiScale=…` or `-Dsun.java2d.uiScale.enabled=false`) take priority.
