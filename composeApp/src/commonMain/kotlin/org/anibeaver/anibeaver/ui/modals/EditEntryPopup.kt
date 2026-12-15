@@ -172,6 +172,13 @@ fun EditEntryPopup(
             onUpdateReference = { oldRef, newRef ->
                 references = references.map { if (it == oldRef) newRef else it }
             },
+            onResolveTitle = { requested, name ->
+                references = references.map { current ->
+                    if (current.editorKey == requested.editorKey && current.alId == requested.alId && current.name.isEmpty()) {
+                        current.copy(name = name)
+                    } else current
+                }
+            },
             onDismiss = { showAutofillPopup = false },
             onConfirm = { selection ->
                 showAutofillPopup = false
@@ -186,14 +193,14 @@ fun EditEntryPopup(
                 }
             },
             onConfirmReorder = { newList -> references = newList },
-            onPullFromAniList = { priorityIndex, onPulled ->
+            onPullFromAniList = { priorityIndex, onPulled, onError ->
                 val referenceIds = references.map { it.alId }
                 AutofillController.pullParsedAutofill(
                     referenceIds,
                     { result -> onPulled(result) },
                     coroutineScope,
                     priorityIndex,
-                    onError = { errorMsg -> showAlert(errorMsg) }
+                    onError = onError
                 )
             },
             forManga = forManga
@@ -333,7 +340,7 @@ fun EditEntryPopup(
                                 }
                                 Spacer(modifier = Modifier.width(16.dp))
                                 Button(onClick = onManageAutofillClicked, modifier = Modifier.weight(1f)) {
-                                    Text("Manage AL Autofill")
+                                    Text(if (forManga) "Manage AL Autofill" else "Seasons & AniList")
                                 }
                             }
                         }

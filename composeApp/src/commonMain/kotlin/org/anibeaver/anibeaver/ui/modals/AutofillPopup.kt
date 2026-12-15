@@ -17,7 +17,12 @@ import org.anibeaver.anibeaver.core.datastructures.AutofillResultSelection
 import org.anibeaver.anibeaver.core.datastructures.Reference
 import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
 import org.anibeaver.anibeaver.ui.components.references.ReferenceRow
+import org.anibeaver.anibeaver.ui.components.references.SeasonTrackingFields
 import org.anibeaver.anibeaver.ui.components.showConfirmation
+
+private fun List<Reference>.linkedIds() = map { it.alId }.filter(AutofillController::idIsValid)
+private fun List<Reference>.priorityInLinkedIds(): Int =
+    firstOrNull { it.isPriority && AutofillController.idIsValid(it.alId) }?.let { linkedIds().indexOf(it.alId) } ?: 0
 
 @Composable
 fun AutofillPopup(
@@ -26,15 +31,16 @@ fun AutofillPopup(
     onAddReference: (Reference) -> Unit,
     onDeleteReference: (Reference) -> Unit,
     onUpdateReference: (Reference, Reference) -> Unit,
+    onResolveTitle: (Reference, String) -> Unit,
     onDismiss: () -> Unit,
     onConfirm: (AutofillResultSelection?) -> Unit,
     onConfirmReorder: (List<Reference>) -> Unit,
-    onPullFromAniList: (Int, (ParsedAutofillData) -> Unit) -> Unit,
+    onPullFromAniList: (Int, (ParsedAutofillData) -> Unit, (String) -> Unit) -> Unit,
     forManga: Boolean
 ) {
-    var priorityIndex by remember(references) {
-        mutableStateOf(references.indexOfFirst { it.isPriority }.takeIf { it >= 0 } ?: 0)
-    }
+    val priorityMediaId = references.linkedIds().getOrNull(references.priorityInLinkedIds())
+    val priorityIndex = references.indexOfFirst { it.alId == priorityMediaId && it.isPriority }
+        .takeIf { it >= 0 } ?: references.indexOfFirst { it.alId == priorityMediaId }
     var autofillData by remember { mutableStateOf<ParsedAutofillData?>(null) }
     var autofillDataList by remember { mutableStateOf<List<AutofillData>>(emptyList()) }
     var showSelector by remember { mutableStateOf(false) }
@@ -53,44 +59,22 @@ fun AutofillPopup(
     var yearChecked by remember { mutableStateOf(true) }
 
     var hasEverPulled by remember { mutableStateOf(false) }
-    var isOutdated by remember { mutableStateOf(false) }
-    var lastReferencesSnapshot by remember { mutableStateOf(references) }
-    var lastPriorityIndex by remember { mutableStateOf(priorityIndex) }
+    val latestReferences by rememberUpdatedState(references)
+    val visible by rememberUpdatedState(show)
+    var pullSerial by remember { mutableStateOf(0) }
+    var pulledLinks by remember { mutableStateOf<Pair<List<String>, Int>?>(null) }
+    val isOutdated = pulledLinks?.let { it != (references.linkedIds() to references.priorityInLinkedIds()) } ?: false
 
     if (!show) return
 
     val totalEpisodes = autofillData?.eps_total ?: 0
 //    val runtime = autofillData?.runtime ?: 0 // FIXME: why this unused?
 
-    LaunchedEffect(references, priorityIndex) {
-        if (autofillData != null) {
-            val currentValidIds = references
-                .filter { it.alId.isNotBlank() && AutofillController.idIsValid(it.alId) }
-                .map { it.alId }
-                .toSet()
-
-            val previousValidIds = lastReferencesSnapshot
-                .filter { it.alId.isNotBlank() && AutofillController.idIsValid(it.alId) }
-                .map { it.alId }
-                .toSet()
-
-            val priorityChanged = priorityIndex != lastPriorityIndex
-            val idsChanged = currentValidIds != previousValidIds
-
-            if (idsChanged || priorityChanged) {
-                isOutdated = true
-            }
-        }
-        lastReferencesSnapshot = references
-        lastPriorityIndex = priorityIndex
-    }
 
     fun onPull(data: ParsedAutofillData) {
         autofillData = data
         showSelector = true
-        isOutdated = false
-        lastReferencesSnapshot = references
-        lastPriorityIndex = priorityIndex
+
         if (!hasEverPulled) {
             hasEverPulled = true
             selectedStudios = data.studios.filter { it.isNotBlank() }.toSet()
@@ -98,11 +82,26 @@ fun AutofillPopup(
         }
     }
 
+    fun pullCurrentReferences() {
+        val ticket = ++pullSerial
+        val request = references.linkedIds() to references.priorityInLinkedIds()
+        fun isCurrent(): Boolean {
+            val current = latestReferences.linkedIds() to latestReferences.priorityInLinkedIds()
+            return visible && ticket == pullSerial && request == current
+        }
+        onPullFromAniList(request.second, { data ->
+            if (isCurrent()) {
+                pulledLinks = request
+                onPull(data)
+            }
+        }, { error -> if (isCurrent()) org.anibeaver.anibeaver.ui.components.showAlert(error) })
+    }
+
     LaunchedEffect(show) {
         if (show && autofillData == null && references.isNotEmpty() &&
             references.any { it.alId.isNotBlank() && AutofillController.idIsValid(it.alId) }
         ) {
-            onPullFromAniList(priorityIndex) { data -> onPull(data) }
+            pullCurrentReferences()
         }
     }
 
@@ -147,15 +146,16 @@ fun AutofillPopup(
         dismissButton = {
             Button(onClick = onDismiss) { Text("Close for now") }
         },
-        title = { Text("Manage AL Autofill") },
+        title = { Text(if (forManga) "Manage AL Autofill" else "Seasons & AniList Autofill") },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.Start
             ) {
-                Text("Add any number of references here (e.g a single series or all seasons of a series) to automatically extract (common) data and fill in the selected entry inputs. The radio button selects the priority series.")
+                Text(if (forManga) "Add references to look up metadata on AniList. The radio button selects the priority reference." else
+                    "Track each season separately. Link it to AniList to look up metadata, or leave the link blank. Entry totals stay separate.")
 
-                val referenceRowsModifier = if (references.size >= 5) {
+                val referenceRowsModifier = if (!forManga || references.size >= 5) {
                     Modifier.fillMaxWidth().heightIn(max = 300.dp).verticalScroll(rememberScrollState())
                 } else {
                     Modifier.fillMaxWidth()
@@ -166,7 +166,7 @@ fun AutofillPopup(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     references.forEachIndexed { idx, ref ->
-                        key(idx) {
+                        key(ref.editorKey) {
                             ReferenceRow(
                                 alId = ref.alId,
                                 refNote = ref.note,
@@ -174,25 +174,20 @@ fun AutofillPopup(
                                 onAlIdChange = { newAlIdStr ->
                                     val newList = references.toMutableList()
                                     val current = newList[idx]
-                                    newList[idx] = Reference(current.note, newAlIdStr, current.name, current.isPriority)
+                                    newList[idx] = current.copy(alId = newAlIdStr, name = if (current.alId == newAlIdStr) current.name else "")
                                     onConfirmReorder(newList)
                                 },
                                 onRefNoteChange = { newNote ->
                                     val newList = references.toMutableList()
                                     val current = newList[idx]
-                                    newList[idx] = Reference(newNote, current.alId, current.name, current.isPriority)
+                                    newList[idx] = current.copy(note = newNote)
                                     onConfirmReorder(newList)
                                 },
-                                onNameChange = { newName ->
-                                    val newList = references.toMutableList()
-                                    val current = newList[idx]
-                                    newList[idx] = Reference(current.note, current.alId, newName, current.isPriority)
-                                    onConfirmReorder(newList)
-                                },
+                                onNameChange = { newName -> onResolveTitle(ref, newName) },
                                 onAlIdAndNameChange = { newAlId, newName ->
                                     val newList = references.toMutableList()
                                     val current = newList[idx]
-                                    newList[idx] = Reference(current.note, newAlId, newName, current.isPriority)
+                                    newList[idx] = current.copy(alId = newAlId, name = newName)
                                     onConfirmReorder(newList)
                                 },
                                 onDelete = {
@@ -218,7 +213,6 @@ fun AutofillPopup(
                                 } else null,
                                 isPriority = idx == priorityIndex,
                                 onPrioritySelected = {
-                                    priorityIndex = idx
                                     val updatedList = references.mapIndexed { i, ref ->
                                         ref.copy(isPriority = i == idx)
                                     }
@@ -226,6 +220,11 @@ fun AutofillPopup(
                                 },
                                 forManga = forManga
                             )
+                            if (!forManga) {
+                                SeasonTrackingFields(ref) { updated ->
+                                    onConfirmReorder(references.toMutableList().also { it[idx] = updated })
+                                }
+                            }
                         }
                     }
                 }
@@ -238,7 +237,7 @@ fun AutofillPopup(
                                 name = ""
                             )
                         )
-                    }) { Text("Add Reference") }
+                    }) { Text(if (forManga) "Add Reference" else "Add Season") }
                     Spacer(modifier = Modifier.weight(1f))
                     if (isOutdated) {
                         Text(
@@ -250,7 +249,7 @@ fun AutofillPopup(
                     }
                     Button(
                         onClick = {
-                            onPullFromAniList(priorityIndex) { data -> onPull(data) }
+                            pullCurrentReferences()
                         },
                         enabled = references.isNotEmpty() &&
                                 references.any { it.alId.isNotBlank() } &&

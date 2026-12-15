@@ -14,6 +14,7 @@ import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.anibeaver.anibeaver.core.datastructures.TagType
+import org.anibeaver.anibeaver.core.datastructures.Status
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
 import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
@@ -24,9 +25,10 @@ data class ExportData(
     val tags: List<ExportTag>,
     val version: Int = 1,
     val artwork: Map<String, String> = emptyMap(),
+    val portableArtwork: Boolean = false,
 ) {
     init {
-        require(version in 1..2) { "Unsupported backup version." }
+        require(version in 1..3) { "Unsupported backup version." }
         require(entries.none { it.id == 0 }) { "The backup contains an entry without a persisted ID." }
         require(entries.map { it.id }.toSet().size == entries.size) {
             "The backup contains duplicate entry IDs."
@@ -63,8 +65,17 @@ data class ExportReference(
     val anilistId: String,
     val name: String = "",
     val orderIndex: Int,
-    val isPriority: Boolean = false
-)
+    val isPriority: Boolean = false,
+    val progress: Int? = null,
+    val total: Int? = null,
+    val status: Int? = null,
+) {
+    init {
+        require(progress == null || progress >= 0) { "Season progress must be nonnegative." }
+        require(total == null || total >= 0) { "Season total must be nonnegative." }
+        require(status == null || Status.fromId(status) != null) { "Unknown season status." }
+    }
+}
 
 @Serializable
 data class ExportTag(
@@ -126,7 +137,10 @@ object ExportController {
                         anilistId = ref.anilistId,
                         name = ref.name,
                         orderIndex = ref.orderIndex,
-                        isPriority = ref.isPriority
+                        isPriority = ref.isPriority,
+                        progress = ref.progress,
+                        total = ref.total,
+                        status = ref.status,
                     )
                 } ?: emptyList()
             )
@@ -143,7 +157,8 @@ object ExportController {
 
         return ExportData(
             entries = exportEntries,
-            tags = exportTags
+            tags = exportTags,
+            version = if (exportEntries.any { entry -> entry.references.any { it.progress != null || it.total != null || it.status != null } }) 3 else 1,
         )
     }
 
@@ -189,7 +204,10 @@ object ExportController {
                     anilistId = ref.anilistId,
                     name = ref.name,
                     orderIndex = ref.orderIndex,
-                    isPriority = ref.isPriority
+                    isPriority = ref.isPriority,
+                    progress = ref.progress,
+                    total = ref.total,
+                    status = ref.status,
                 )
             }
         }
@@ -245,7 +263,7 @@ object ExportController {
                     importFromJson(bytes.decodeToString(throwOnInvalidSequence = true))
                 } else {
                     importFromJson(readJsonFromFile(file)).also {
-                        require(it.version == 1) { "This platform does not support artwork backups yet." }
+                        require(it.artwork.isEmpty() && it.version != 2 && !it.portableArtwork) { "This platform does not support artwork backups yet." }
                     }
                 }
             }

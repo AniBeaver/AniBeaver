@@ -39,7 +39,7 @@ internal fun ExportData.withPortableArtwork(imagesDir: Path): ExportData {
     val portableEntries = entries.map { entry ->
         entry.copy(coverArtLocalPath = include(entry.coverArtLocalPath), bannerArtLocalPath = include(entry.bannerArtLocalPath))
     }
-    return copy(entries = portableEntries, version = 2, artwork = assets)
+    return copy(entries = portableEntries, version = if (version == 3) 3 else 2, artwork = assets, portableArtwork = true)
 }
 
 internal fun ExportData.materializeArtwork(imagesDir: Path, onCreated: (Path) -> Unit = {}): ExportData {
@@ -50,7 +50,7 @@ internal fun ExportData.materializeArtwork(imagesDir: Path, onCreated: (Path) ->
         } else ""
     }
 
-    if (version == 1) {
+    if (version == 1 || version == 3 && !portableArtwork && artwork.isEmpty()) {
         val root = imagesDir.toAbsolutePath().normalize()
         fun existingManagedPath(path: String, source: String): String {
             val file = path.takeIf { it.isNotBlank() }?.let { runCatching { Path.of(it).toAbsolutePath().normalize() }.getOrNull() }
@@ -82,7 +82,7 @@ internal fun ExportData.materializeArtwork(imagesDir: Path, onCreated: (Path) ->
             path.toAbsolutePath().toString()
         }
         fun restoredPath(key: String, source: String): String = restored[key] ?: remoteDestination(source)
-        return copy(version = 1, artwork = emptyMap(), entries = entries.map { entry ->
+        return copy(artwork = emptyMap(), portableArtwork = false, entries = entries.map { entry ->
             entry.copy(
                 coverArtLocalPath = restoredPath(entry.coverArtLocalPath, entry.coverArtSource),
                 bannerArtLocalPath = restoredPath(entry.bannerArtLocalPath, entry.bannerArtSource),

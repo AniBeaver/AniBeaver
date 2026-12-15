@@ -24,5 +24,8 @@ data class ReferenceEntity(
     val anilistId: String,
     val name: String = "",
     val orderIndex: Int,
-    val isPriority: Boolean = false
+    val isPriority: Boolean = false,
+    val progress: Int? = null,
+    val total: Int? = null,
+    val status: Int? = null,
 )

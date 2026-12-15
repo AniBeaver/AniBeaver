@@ -22,7 +22,7 @@ import org.anibeaver.anibeaver.db.entities.TagEntity
         EntryTagEntity::class,
         ReferenceEntity::class
     ],
-    version = 8
+    version = 9
 )
 @TypeConverters(DatabaseConverters::class)
 @ConstructedBy(AppDatabaseConstructor::class)
@@ -162,12 +162,20 @@ private fun restoreLegacyGenreIds(connection: SQLiteConnection, entries: List<Le
     }
 }
 
+internal val MIGRATION_8_9 = object : androidx.room.migration.Migration(8, 9) {
+    override fun migrate(connection: SQLiteConnection) {
+        connection.execSQL("ALTER TABLE ReferenceEntity ADD COLUMN progress INTEGER")
+        connection.execSQL("ALTER TABLE ReferenceEntity ADD COLUMN total INTEGER")
+        connection.execSQL("ALTER TABLE ReferenceEntity ADD COLUMN status INTEGER")
+    }
+}
+
 fun getRoomDatabase(
     builder: RoomDatabase.Builder<AppDatabase>
 ): AppDatabase {
     return builder
         .setDriver(BundledSQLiteDriver())
         .setQueryCoroutineContext(Dispatchers.IO)
-        .addMigrations(MIGRATION_7_8)
+        .addMigrations(MIGRATION_7_8, MIGRATION_8_9)
         .build()
 }

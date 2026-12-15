@@ -27,6 +27,33 @@ import kotlin.test.assertFailsWith
 
 class TagPersistenceTest {
     @Test
+    fun manualAndLinkedSeasonsKeepIndependentTrackingThroughReorderAndBackup() = withDatabaseFile { path ->
+        val entry = AnimeEntryEntity(id = 1, animeName = "Series", episodesProgress = 6, episodesTotal = 20)
+        val manual = ReferenceEntity(entryId = 1, note = "Manual", anilistId = "", orderIndex = 0, progress = 0, status = 0)
+        val linked = ReferenceEntity(entryId = 1, note = "Linked", anilistId = "123", orderIndex = 1, progress = 3, total = 12, status = 1)
+        withOpenDatabase(path) { database ->
+            database.saveEntry(entry, emptyList(), listOf(manual, linked))
+        }
+        val json = withOpenDatabase(path) { database ->
+            val references = database.referenceDao().getByEntryId(1)
+            assertEquals(listOf(0, 3), references.map { it.progress })
+            database.saveEntry(entry, emptyList(), listOf(references[1].copy(orderIndex = 0), references[0].copy(orderIndex = 1)))
+            val snapshot = database.readLibrarySnapshot()
+            ExportController.exportToJson(ExportController.convertToExportData(snapshot.entries, snapshot.references, snapshot.tags))
+        }
+        val backup = ExportController.importFromJson(json)
+        assertEquals(3, backup.version)
+        val restoredPath = path.resolveSibling("restored.db")
+        withOpenDatabase(restoredPath) { it.restoreLibrary(backup) }
+        withOpenDatabase(restoredPath) { database ->
+            assertEquals(entry, database.getDao().getById(1))
+            val references = database.referenceDao().getByEntryId(1)
+            assertEquals(listOf(linked.copy(orderIndex = 0), manual.copy(orderIndex = 1)), references.map { it.copy(id = 0) })
+        }
+    }
+
+
+    @Test
     fun portableBackupRestoresArtworkAndReferencesInFreshLibrary() = withDatabaseFile { path ->
         val root = path.parent
         val cover = root.resolve("fixture.png")
@@ -287,10 +314,10 @@ class TagPersistenceTest {
         }
     }
 
-    private suspend fun withOpenDatabase(path: Path, block: suspend (AppDatabase) -> Unit) {
+    private suspend fun <T> withOpenDatabase(path: Path, block: suspend (AppDatabase) -> T): T {
         val database = getRoomDatabase(Room.databaseBuilder<AppDatabase>(path.absolutePathString()))
         try {
-            block(database)
+            return block(database)
         } finally {
             database.close()
         }

@@ -35,6 +35,25 @@ class LegacyMigrationTest {
     }
 
     @Test
+    fun versionEightUpgradeLeavesSeasonProgressUnset() = withVersionSevenFixture { path ->
+        BundledSQLiteDriver().open(path).use { connection ->
+            MIGRATION_7_8.migrate(connection)
+            connection.prepare("PRAGMA user_version = 8").use { it.step() }
+        }
+        val database = getRoomDatabase(Room.databaseBuilder<AppDatabase>(path))
+        try {
+            val references = database.referenceDao().getByEntryId(7)
+            assertEquals(listOf("123", ""), references.map { it.anilistId })
+            assertEquals(listOf(null, null), references.map { it.progress })
+            assertEquals(listOf(null, null), references.map { it.total })
+            assertEquals(listOf(null, null), references.map { it.status })
+            assertEquals(4, database.getDao().getById(7)?.episodesProgress)
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
     fun migrationPreservesChildRowsWithForeignKeysEnabled() = withVersionSevenFixture { path ->
         BundledSQLiteDriver().open(path).use { connection ->
             connection.prepare("PRAGMA foreign_keys = ON").use { it.step() }

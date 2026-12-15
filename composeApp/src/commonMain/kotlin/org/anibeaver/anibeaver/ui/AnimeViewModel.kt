@@ -142,7 +142,10 @@ class AnimeViewModel(
                     anilistId = ref.alId,
                     name = ref.name,
                     orderIndex = index,
-                    isPriority = ref.isPriority
+                    isPriority = ref.isPriority,
+                    progress = ref.progress,
+                    total = ref.total,
+                    status = ref.status?.id,
                 )
             }
             val dbEntryId = try {
@@ -301,7 +304,10 @@ class AnimeViewModel(
                     note = it.note,
                     alId = it.anilistId,
                     name = it.name,
-                    isPriority = it.isPriority
+                    isPriority = it.isPriority,
+                    progress = it.progress,
+                    total = it.total,
+                    status = it.status?.let(Status::fromId),
                 )
             }
             EntriesController.addEntry(
