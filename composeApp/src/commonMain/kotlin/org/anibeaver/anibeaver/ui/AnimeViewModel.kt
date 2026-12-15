@@ -28,6 +28,10 @@ import org.anibeaver.anibeaver.core.sync.AniListImportRow
 import org.anibeaver.anibeaver.core.sync.LocalPart
 import org.anibeaver.anibeaver.core.sync.MediaKind
 import org.anibeaver.anibeaver.core.sync.MediaKey
+import org.anibeaver.anibeaver.core.sync.AniListWatchlistSnapshot
+import org.anibeaver.anibeaver.db.AniListPullSelection
+import org.anibeaver.anibeaver.db.applyAniListPull
+import org.anibeaver.anibeaver.db.previewAniListPull
 import org.anibeaver.anibeaver.db.progressKey
 import org.anibeaver.anibeaver.db.createStandaloneTag
 import org.anibeaver.anibeaver.db.daos.TagDao
@@ -323,6 +327,19 @@ class AnimeViewModel(
                 LocalPart("${entry.animeName} · ${ref.note}", MediaKey(MediaKind.ANIME, id), ref.progress, status)
             }
         }
+    }
+
+    internal suspend fun previewLinkedAniListSeasons(snapshot: AniListWatchlistSnapshot) = database.previewAniListPull(snapshot)
+
+    internal suspend fun pullLinkedAniListSeasons(selections: List<AniListPullSelection>) = artworkRestoreLock.withLock {
+        val result = database.applyAniListPull(selections)
+        for ((entryId, references) in result.updatedReferences) {
+            val entry = EntriesController.getEntryDataById(entryId) ?: continue
+            EntriesController.updateEntry(entryId, entry.copy(
+                trackingRevision = entryTrackingRevision(entryId), references = references.map(ReferenceEntity::toReference),
+            ))
+        }
+        result
     }
 
     private suspend fun reloadTagsAndEntries(refreshTags: Boolean = true) {
