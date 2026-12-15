@@ -3,11 +3,16 @@ package org.anibeaver.anibeaver.ui.modals
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -29,7 +34,6 @@ import org.anibeaver.anibeaver.ui.components.basic.YearPicker
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.tag_chips.TagChipInput
 
-//TODO: tiny windows not supported still
 @Composable
 fun EditEntryPopup(
     show: Boolean,
@@ -204,7 +208,7 @@ fun EditEntryPopup(
             forManga = forManga,
             currentSchedule = releasingEvery
         )
-        AlertDialog(onDismissRequest = {}, confirmButton = {
+        EntryEditorDialog(confirmButton = {
             Button(
                 onClick = {
 
@@ -244,11 +248,7 @@ fun EditEntryPopup(
                 else -> "Add $media manually"
             })
         }, text = {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(
-                    rememberScrollState()
-                )
-            ) {
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -262,11 +262,13 @@ fun EditEntryPopup(
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
-                    Row(
+                    FlowRow(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.padding(end = 24.dp)) {
+                        Column {
                             ImageInput(
                                 modifier = Modifier.size(width = 96.dp, height = 96.dp),
                                 imagePath = coverArt.localPath,
@@ -296,7 +298,7 @@ fun EditEntryPopup(
                                     }
                                 })
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.widthIn(min = 144.dp).weight(1f)) {
                             animeName?.let { it1 ->
                                 OutlinedTextField(
                                     value = it1,
@@ -358,10 +360,11 @@ fun EditEntryPopup(
                         }
                     }
                     //TODO: add smart interactions: e.g setting to Completed should set episode progress to episode count - or maybe not, because of potential rewatches). So maybe not after all.
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IntPicker(
                             value = episodesProgress,
@@ -382,7 +385,7 @@ fun EditEntryPopup(
                             },
                             onDecrement = { episodesProgress = (episodesProgress - 1).coerceAtLeast(0) },
                             label = if (forManga) "Ch. Progress" else "Ep. Progress",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
                         )
                         IntPicker(
                             value = episodesTotal,
@@ -390,7 +393,7 @@ fun EditEntryPopup(
                             onIncrement = { episodesTotal += 1 },
                             onDecrement = { episodesTotal = (episodesTotal - 1).coerceAtLeast(0) },
                             label = if (forManga) "Chs. Total" else "Eps Total",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
                         )
                         IntPicker(
                             value = rewatches,
@@ -398,11 +401,15 @@ fun EditEntryPopup(
                             onIncrement = { rewatches += 1 },
                             onDecrement = { rewatches = (rewatches - 1).coerceAtLeast(0) },
                             label = if (forManga) "Rereads" else "Rewatches",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
                         )
 
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         SimpleDropdown(
                             options = Status.entries.toList(),
                             selectedOption = status,
@@ -414,7 +421,7 @@ fun EditEntryPopup(
                                 }
                             },
                             label = "Status",
-                            modifier = Modifier.weight(1f).focusRequester(statusRequester)
+                            modifier = Modifier.widthIn(min = 152.dp).weight(1f).focusRequester(statusRequester)
                                 .focusProperties { next = releasingEveryRequester },
                             highlightIfEmpty = !statusHasBeenChanged
                         )
@@ -423,7 +430,7 @@ fun EditEntryPopup(
                             selectedOption = releasingEvery,
                             onOptionSelected = { releasingEvery = it },
                             label = if (forManga) "Releasing every" else "Airing every",
-                            modifier = Modifier.weight(1f).focusRequester(releasingEveryRequester)
+                            modifier = Modifier.widthIn(min = 160.dp).weight(1f).focusRequester(releasingEveryRequester)
                                 .focusProperties { next = descriptionRequester })
 
                         YearPicker(
@@ -433,7 +440,7 @@ fun EditEntryPopup(
                             }, onDecrement = {
                                 val year = releaseYear.toIntOrNull() ?: 0
                                 if (year > 0) releaseYear = (year - 1).toString()
-                            }, modifier = Modifier.weight(1f), label = "Year"
+                            }, modifier = Modifier.widthIn(min = 112.dp).weight(1f), label = "Year"
                         )
 
                     }
@@ -509,5 +516,48 @@ fun EditEntryPopup(
                 }
             }
         })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EntryEditorDialog(
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable ColumnScope.() -> Unit,
+) {
+    BasicAlertDialog(onDismissRequest = {}) {
+        BoxWithConstraints {
+            val horizontalPadding = if (maxWidth < 360.dp) 12.dp else 24.dp
+            val short = maxHeight < 320.dp
+            val verticalPadding = if (short) 8.dp else 24.dp
+            val sectionGap = if (short) 4.dp else 16.dp
+            Surface(
+                shape = AlertDialogDefaults.shape,
+                color = AlertDialogDefaults.containerColor,
+                tonalElevation = AlertDialogDefaults.TonalElevation,
+            ) {
+                Column(Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding)) {
+                    CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
+                        ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
+                    }
+                    Spacer(Modifier.height(sectionGap))
+                    // The footer is measured first; only the form uses the remaining height.
+                    CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() }
+                    }
+                    Spacer(Modifier.height(sectionGap))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        dismissButton()
+                        confirmButton()
+                    }
+                }
+            }
+        }
     }
 }
