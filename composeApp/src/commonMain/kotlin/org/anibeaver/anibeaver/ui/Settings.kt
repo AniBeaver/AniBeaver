@@ -13,6 +13,7 @@ import org.anibeaver.anibeaver.ui.components.ColorPicker
 import org.anibeaver.anibeaver.ui.components.basic.IntPicker
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.showConfirmation
+import org.anibeaver.anibeaver.ui.modals.WatchlistPreviewDialog
 import org.anibeaver.anibeaver.ui.theme.Typography
 
 @Composable
@@ -22,6 +23,8 @@ fun SettingsScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val currentSettings = SettingsController.settings
+    var showWatchlistPreview by remember { mutableStateOf(false) }
+    if (showWatchlistPreview) WatchlistPreviewDialog { showWatchlistPreview = false }
 
     var backupInterval by remember { mutableStateOf(currentSettings.backupIntervalMinutes) }
     var maxBackups by remember { mutableStateOf(currentSettings.maxBackupsToKeep) }
@@ -51,6 +54,7 @@ fun SettingsScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Text("Settings", style = Typography.headlineLarge)
+        TextButton(onClick = { showWatchlistPreview = true }) { Text("Try AniList sync preview") }
 
         Spacer(modifier = Modifier.height(8.dp))
 
