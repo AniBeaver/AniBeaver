@@ -5,8 +5,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,7 +60,6 @@ fun EditEntryPopup(
     var newTagInitialType by remember(show) { mutableStateOf(TagType.GENRE) }
     var newTagInitialName by remember(show) { mutableStateOf("") }
     var showAutofillPopup by remember(show) { mutableStateOf(false) }
-    val onManageAutofillClicked = { showAutofillPopup = true }
     var episodesTotal by remember(show) { mutableStateOf(initialValues?.episodesTotal ?: 1) }
     var episodesProgress by remember(show) { mutableStateOf(initialValues?.episodesProgress ?: 0) }
     var rewatches by remember(show) { mutableStateOf(initialValues?.rewatches ?: 1) }
@@ -84,17 +86,13 @@ fun EditEntryPopup(
         bannerArt = initialValues?.bannerArt ?: Art("empty", "")
         coverArt = initialValues?.coverArt ?: Art("empty", "")
 
-        println("[EditEntryPopup] Loaded ${references.size} references from initialValues")
-        references.forEach { ref ->
-            println("[EditEntryPopup] Initial reference: note='${ref.note}', alId='${ref.alId}', name='${ref.name}'")
-        }
     }
 
-    LaunchedEffect(forceShowAutofillPopup, alIdToBePassed) {
-        if (forceShowAutofillPopup && alIdToBePassed.isNotBlank()) {
+    LaunchedEffect(show, forceShowAutofillPopup, alIdToBePassed) {
+        if (show && forceShowAutofillPopup && alIdToBePassed.isNotBlank()) {
             showAutofillPopup = true
             if (references.isEmpty()) {
-                references = listOf(Reference("Season", alIdToBePassed))
+                references = listOf(Reference(if (forManga) "Reference" else "Season", alIdToBePassed))
             }
         }
     }
@@ -203,7 +201,8 @@ fun EditEntryPopup(
                     onError = onError
                 )
             },
-            forManga = forManga
+            forManga = forManga,
+            currentSchedule = releasingEvery
         )
         AlertDialog(onDismissRequest = {}, confirmButton = {
             Button(
@@ -233,19 +232,36 @@ fun EditEntryPopup(
                 },
                 enabled = !animeName.isNullOrBlank()
             ) {
-                Text("Confirm/Create")
+                Text(if (initialValues == null) "Create entry" else "Save changes")
             }
         }, dismissButton = {
-            Button(onClick = onDismiss) {
-                Text("Dismiss/Close")
-            }
-        }, title = { Text("Edit Entry") }, text = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }, title = {
+            val media = if (forManga) "manga" else "anime"
+            Text(when {
+                initialValues != null -> "Edit $media entry"
+                forceShowAutofillPopup -> "Add $media from AniList"
+                else -> "Add $media manually"
+            })
+        }, text = {
             Column(
                 Modifier.fillMaxSize().verticalScroll(
                     rememberScrollState()
                 )
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(onClick = { showAutofillPopup = true }) {
+                            Text(if (forManga) "AniList autofill" else "Seasons & AniList")
+                        }
+                        Text(
+                            if (forManga) "Optional metadata lookup" else "Track seasons with or without AniList",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -337,10 +353,6 @@ fun EditEntryPopup(
                                         modifier = Modifier.weight(1f),
                                         highlightIfEmpty = true
                                     )
-                                }
-                                Spacer(modifier = Modifier.width(16.dp))
-                                Button(onClick = onManageAutofillClicked, modifier = Modifier.weight(1f)) {
-                                    Text(if (forManga) "Manage AL Autofill" else "Seasons & AniList")
                                 }
                             }
                         }

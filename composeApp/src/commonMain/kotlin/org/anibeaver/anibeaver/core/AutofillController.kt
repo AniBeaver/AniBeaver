@@ -220,7 +220,7 @@ object AutofillController {
         val results = mutableListOf<AutofillData>()
         var completed = 0
         var failed = false
-        val validIds = mediaIds.filter { idIsValid(it) }
+        val validIds = mediaIds.filter { idIsValid(it) }.distinct()
         if (validIds.isEmpty()) {
             onResult(parseAutofillDataList(results))
             return
