@@ -12,6 +12,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.*
 import org.anibeaver.anibeaver.core.imports.MalExportException
@@ -76,8 +77,10 @@ fun SettingsScreen(
     var useTiers by remember { mutableStateOf(currentSettings.useTiers) }
     var ratingColors by remember { mutableStateOf(currentSettings.ratingColors) }
     var ratingAliases by remember { mutableStateOf(currentSettings.ratingAliases) }
+    var pendingSettingsWrites by remember { mutableIntStateOf(0) }
 
-    LaunchedEffect(currentSettings) {
+    LaunchedEffect(currentSettings, pendingSettingsWrites) {
+        if (pendingSettingsWrites != 0) return@LaunchedEffect
         backupInterval = currentSettings.backupIntervalMinutes
         maxBackups = currentSettings.maxBackupsToKeep
         useTiers = currentSettings.useTiers
@@ -85,16 +88,28 @@ fun SettingsScreen(
         ratingAliases = currentSettings.ratingAliases
     }
 
-    fun updateSettings() {
-        SettingsController.updateSettings(
-            Settings(
-                backupIntervalMinutes = backupInterval,
-                maxBackupsToKeep = maxBackups,
-                useTiers = useTiers,
-                ratingColors = ratingColors,
-                ratingAliases = ratingAliases
-            )
-        )
+    fun updateSettings(change: (Settings) -> Settings) {
+        val write = SettingsController.updateSettings(change)
+        pendingSettingsWrites++
+        coroutineScope.launch {
+            try {
+                write.await().onFailure { showAlert("Settings could not be saved: ${it.message ?: "Unknown error"}") }
+            } finally {
+                pendingSettingsWrites--
+            }
+        }
+    }
+
+    fun changeBackupInterval(value: Int) {
+        val minutes = value.coerceIn(BACKUP_INTERVAL_MINUTES)
+        backupInterval = minutes
+        updateSettings { it.copy(backupIntervalMinutes = minutes) }
+    }
+
+    fun changeBackupRetention(value: Int) {
+        val count = value.coerceIn(BACKUP_RETENTION)
+        maxBackups = count
+        updateSettings { it.copy(maxBackupsToKeep = count) }
     }
 
     Column(
@@ -180,41 +195,23 @@ fun SettingsScreen(
             SettingsActions {
                 IntPicker(
                     value = backupInterval,
-                    onValueChange = {
-                        backupInterval = it
-                        updateSettings()
-                    },
-                    onIncrement = {
-                        backupInterval = (backupInterval + 1).coerceAtMost(1440)
-                        updateSettings()
-                    },
-                    onDecrement = {
-                        backupInterval = (backupInterval - 1).coerceAtLeast(1)
-                        updateSettings()
-                    },
+                    onValueChange = ::changeBackupInterval,
+                    onIncrement = { changeBackupInterval(backupInterval + 1) },
+                    onDecrement = { changeBackupInterval(backupInterval - 1) },
                     label = "Interval (minutes)",
-                    min = 1,
-                    max = 1440,
+                    min = BACKUP_INTERVAL_MINUTES.first,
+                    max = BACKUP_INTERVAL_MINUTES.last,
                     modifier = Modifier.width(200.dp)
                 )
 
                 IntPicker(
                     value = maxBackups,
-                    onValueChange = {
-                        maxBackups = it
-                        updateSettings()
-                    },
-                    onIncrement = {
-                        maxBackups = (maxBackups + 1).coerceAtMost(100)
-                        updateSettings()
-                    },
-                    onDecrement = {
-                        maxBackups = (maxBackups - 1).coerceAtLeast(1)
-                        updateSettings()
-                    },
+                    onValueChange = ::changeBackupRetention,
+                    onIncrement = { changeBackupRetention(maxBackups + 1) },
+                    onDecrement = { changeBackupRetention(maxBackups - 1) },
                     label = "Backups to keep",
-                    min = 1,
-                    max = 100,
+                    min = BACKUP_RETENTION.first,
+                    max = BACKUP_RETENTION.last,
                     modifier = Modifier.width(200.dp)
                 )
 
@@ -244,7 +241,7 @@ fun SettingsScreen(
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = useTiers, onCheckedChange = {
                         useTiers = it
-                        updateSettings()
+                        updateSettings { current -> current.copy(useTiers = it) }
                     })
                     Text("Use tiers")
                 }
@@ -264,12 +261,13 @@ fun SettingsScreen(
                                 hex = "#${ratingColors[rating] ?: "FFFFFF"}",
                                 alias = ratingAliases[rating].orEmpty().takeIf { useTiers },
                                 onColorChange = { hex ->
-                                    ratingColors = ratingColors + (rating to hex.removePrefix("#"))
-                                    updateSettings()
+                                    val color = rating to hex.removePrefix("#")
+                                    ratingColors = ratingColors + color
+                                    updateSettings { it.copy(ratingColors = it.ratingColors + color) }
                                 },
                                 onAliasChange = { alias ->
                                     ratingAliases = ratingAliases + (rating to alias)
-                                    updateSettings()
+                                    updateSettings { it.copy(ratingAliases = it.ratingAliases + (rating to alias)) }
                                 }
                             )
                         }
@@ -312,6 +310,7 @@ fun SettingsScreen(
                 }
 
 
+
                 Button(onClick = {
                     val appDataPath = FileController.getAppDataDirectory()
                     FileController.openFolderInExplorer(appDataPath)
@@ -319,18 +318,24 @@ fun SettingsScreen(
                     Text("Open Data Folder")
                 }
 
+
                 Button(onClick = {
                     showConfirmation(
                         message = "Reset all settings to default values?\n\nThis cannot be undone!",
                         onAccept = {
-                            coroutineScope.launch {
-                                SettingsController.resetToDefaults()
-                                backupInterval = SettingsController.settings.backupIntervalMinutes
-                                maxBackups = SettingsController.settings.maxBackupsToKeep
-                                useTiers = SettingsController.settings.useTiers
-                                ratingColors = SettingsController.settings.ratingColors
-                                ratingAliases = SettingsController.settings.ratingAliases
-                                showAlert("Settings reset to defaults!")
+                            pendingSettingsWrites++
+                            // Enqueue the reset before the next UI event can submit another edit.
+                            coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+                                try {
+                                    SettingsController.resetToDefaults()
+                                    showAlert("Settings reset to defaults!")
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (e: Exception) {
+                                    showAlert("Settings could not be reset: ${e.message ?: "Unknown error"}")
+                                } finally {
+                                    pendingSettingsWrites--
+                                }
                             }
                         }
                     )

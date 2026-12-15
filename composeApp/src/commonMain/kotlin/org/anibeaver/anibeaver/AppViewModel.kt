@@ -1,12 +1,21 @@
 package org.anibeaver.anibeaver
 
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.room.RoomDatabase
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.withLock
+import org.anibeaver.anibeaver.core.BACKUP_INTERVAL_MINUTES
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.ExportController
 import org.anibeaver.anibeaver.core.SettingsController
@@ -34,13 +43,22 @@ class AppViewModel(
 
     init {
         viewModelScope.launch {
-            SettingsController.loadSettings()
+            try {
+                SettingsController.loadSettings()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                System.err.println("Could not load settings: ${e.message}")
+            }
             libraryWriteLock.withLock {
                 loadTags()
                 getAnimeEntries()
             }
             performAutoBackup()
-            startPeriodicBackup()
+            runPeriodicBackups(
+                snapshotFlow { SettingsController.settings.backupIntervalMinutes },
+                backup = ::performAutoBackup,
+            )
         }
     }
 
@@ -97,18 +115,26 @@ class AppViewModel(
         try {
             val (entries, references, tags) = database.readLibrarySnapshot()
             ExportController.autoBackupIfNeeded(entries, references, tags)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             e.printStackTrace()
         }
     }
 
-    private fun startPeriodicBackup() {
-        viewModelScope.launch {
-            while (isActive) {
-                val intervalMinutes = SettingsController.getBackupIntervalMinutes()
-                delay(intervalMinutes * 60 * 1000L)
-                performAutoBackup()
-            }
-        }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal suspend fun runPeriodicBackups(
+    intervals: Flow<Int>,
+    wait: suspend (Long) -> Unit = { delay(it) },
+    backup: suspend () -> Unit,
+) {
+    while (currentCoroutineContext().isActive) {
+        // Restart only the waiting timer: an interval edit must not cancel a backup already writing.
+        intervals.distinctUntilChanged().mapLatest { minutes ->
+            wait(minutes.coerceIn(BACKUP_INTERVAL_MINUTES) * 60_000L)
+        }.first()
+        backup()
     }
 }
