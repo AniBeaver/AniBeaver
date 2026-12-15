@@ -98,7 +98,6 @@ fun SettingsScreen(
                                 message = "Final warning! All entries will be deleted. Continue?",
                                 onAccept = {
                                     coroutineScope.launch {
-                                        viewModel.deleteAllEntries()
                                         val result = viewModel.importEntries()
                                         if (result.isSuccess) {
                                             showAlert("Entries imported!")

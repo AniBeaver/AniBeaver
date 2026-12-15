@@ -13,7 +13,14 @@ data class ExportData(
     val entries: List<ExportEntry>,
     val tags: List<ExportTag>,
     val version: Int = 1
-)
+) {
+    init {
+        require(entries.none { it.id == 0 }) { "The backup contains an entry without a persisted ID." }
+        require(entries.map { it.id }.toSet().size == entries.size) {
+            "The backup contains duplicate entry IDs."
+        }
+    }
+}
 
 @Serializable
 data class ExportEntry(

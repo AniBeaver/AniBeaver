@@ -9,11 +9,11 @@ import org.anibeaver.anibeaver.db.relations.AnimeEntryWithTags
 
 @Dao
 interface TagDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertTag(tag: TagEntity): Long
+    @Upsert
+    suspend fun upsertTag(tag: TagEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertTags(tags: List<TagEntity>): List<Long>
+    @Upsert
+    suspend fun upsertTags(tags: List<TagEntity>)
 
     @Transaction
     @Query("SELECT * FROM TagEntity")

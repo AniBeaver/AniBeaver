@@ -100,7 +100,7 @@ class AnimeViewModel(
                 tagDao.upsertTags(tagsToUpsert)
             }
 
-            val dbEntryId = animeDao.upsert(
+            val insertedId = animeDao.upsert(
                 AnimeEntryEntity(
                     id = entryId ?: 0,
                     animeName = entryData.title ?: "",
@@ -122,20 +122,21 @@ class AnimeViewModel(
                     type = entryData.type.id,
                 )
             )
+            val dbEntryId = entryId ?: insertedId.toInt()
 
-            tagDao.clearEntryTags(dbEntryId.toInt())
+            tagDao.clearEntryTags(dbEntryId)
             val tagLinks = sequence {
-                entryData.tagIds.forEach { yield(EntryTagEntity(dbEntryId.toInt(), it)) }
-                entryData.studioIds.forEach { yield(EntryTagEntity(dbEntryId.toInt(), it)) }
-                entryData.authorIds.forEach { yield(EntryTagEntity(dbEntryId.toInt(), it)) }
-                entryData.genreIds.forEach { yield(EntryTagEntity(dbEntryId.toInt(), it)) }
+                entryData.tagIds.forEach { yield(EntryTagEntity(dbEntryId, it)) }
+                entryData.studioIds.forEach { yield(EntryTagEntity(dbEntryId, it)) }
+                entryData.authorIds.forEach { yield(EntryTagEntity(dbEntryId, it)) }
+                entryData.genreIds.forEach { yield(EntryTagEntity(dbEntryId, it)) }
             }.toList()
             tagDao.upsertEntryTags(tagLinks)
 
-            referenceDao.deleteByEntryId(dbEntryId.toInt())
+            referenceDao.deleteByEntryId(dbEntryId)
             val referenceEntities = entryData.references.mapIndexed { index, ref ->
                 ReferenceEntity(
-                    entryId = dbEntryId.toInt(),
+                    entryId = dbEntryId,
                     note = ref.note,
                     anilistId = ref.alId,
                     name = ref.name,
@@ -147,7 +148,7 @@ class AnimeViewModel(
                 referenceDao.insertAll(referenceEntities)
             }
 
-            EntriesController.updateEntry(dbEntryId.toInt(), entryData)
+            EntriesController.updateEntry(dbEntryId, entryData)
             EntriesController.entriesVersion++ // resort
         }
     }
@@ -363,15 +364,16 @@ class AnimeViewModel(
     }
 
     private suspend fun importSingleEntry(entry: AnimeEntryEntity, references: List<ReferenceEntity>) {
-        val entryId = animeDao.upsert(entry)
+        val insertedId = animeDao.upsert(entry)
+        val entryId = entry.id.takeIf { it != 0 } ?: insertedId.toInt()
 
-        val tagLinks = buildTagLinks(entry, entryId.toInt())
+        val tagLinks = buildTagLinks(entry, entryId)
         if (tagLinks.isNotEmpty()) {
             tagDao.upsertEntryTags(tagLinks)
         }
 
         if (references.isNotEmpty()) {
-            referenceDao.insertAll(references.map { it.copy(entryId = entryId.toInt()) })
+            referenceDao.insertAll(references.map { it.copy(entryId = entryId) })
         }
     }
 
