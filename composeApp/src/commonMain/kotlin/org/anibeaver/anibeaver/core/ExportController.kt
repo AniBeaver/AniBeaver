@@ -6,18 +6,32 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.nio.ByteBuffer
+import java.nio.channels.FileChannel
+import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.nio.file.StandardOpenOption.READ
+import java.nio.file.StandardOpenOption.WRITE
 import java.security.MessageDigest
 import java.util.UUID
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import org.anibeaver.anibeaver.core.datastructures.TagType
+import org.anibeaver.anibeaver.core.datastructures.EntryType
+import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
 import org.anibeaver.anibeaver.core.datastructures.Status
+import org.anibeaver.anibeaver.core.datastructures.TagType
+import org.anibeaver.anibeaver.db.LibrarySnapshot
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
 import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
+
+// A restore must not jump either Int allocator to the edge of exhaustion. Leave room
+// for one million subsequent allocations per table, even for a single sparse imported ID.
+private const val MAX_RESTORABLE_ID = Int.MAX_VALUE - 1_000_000
 
 @Serializable
 data class ExportData(
@@ -34,6 +48,50 @@ data class ExportData(
             "The backup contains duplicate entry IDs."
         }
     }
+}
+
+internal fun ExportData.validateRestoreMetadata() {
+    require(entries.all { it.id in 1..MAX_RESTORABLE_ID }) {
+        "The backup contains an entry ID outside the safe restore range (1–$MAX_RESTORABLE_ID)."
+    }
+    require(tags.all { it.id in 1..MAX_RESTORABLE_ID }) {
+        "The backup contains a tag ID outside the safe restore range (1–$MAX_RESTORABLE_ID)."
+    }
+    require(tags.mapTo(mutableSetOf()) { it.id }.size == tags.size) {
+        "The backup contains duplicate tag IDs."
+    }
+    require(tags.all { tag -> TagType.entries.any { it.name == tag.type } }) {
+        "The backup contains an unknown tag type."
+    }
+    val tagIds = tags.mapTo(mutableSetOf()) { it.id }
+    for (entry in entries) {
+        require(EntryType.fromId(entry.type) != null) { "Unknown type for entry ${entry.id}." }
+        require(Status.fromId(entry.status) != null) { "Unknown status for entry ${entry.id}." }
+        require(ReleaseSchedule.fromId(entry.releasingEvery) != null) { "Unknown release schedule for entry ${entry.id}." }
+        require((entry.genreTagIds + entry.studioTagIds + entry.authorTagIds).all { it in tagIds }) {
+            "The backup refers to missing tags."
+        }
+    }
+}
+
+internal fun ExportData.normalizeBetaTags(): ExportData {
+    if (version != 1 || usesPortableArtwork) {
+        require(entries.none { it.customTagIds.isNotEmpty() }) { "Unexpected legacy custom tags in this backup version." }
+        return this
+    }
+
+    val normalizedTags = tags.map { if (it.type == "CUSTOM") it.copy(type = TagType.GENRE.name) else it }
+    val tagIds = normalizedTags.mapTo(mutableSetOf()) { it.id }
+    val genreIds = normalizedTags.filter { it.type == TagType.GENRE.name }.mapTo(mutableSetOf()) { it.id }
+    return copy(tags = normalizedTags, entries = entries.map { entry ->
+        // Match the schema 7 migration: merge only surviving genre/custom memberships.
+        entry.copy(
+            genreTagIds = (entry.genreTagIds.filter { it in tagIds } + entry.customTagIds.filter { it in genreIds }).distinct(),
+            studioTagIds = entry.studioTagIds.filter { it in tagIds },
+            authorTagIds = entry.authorTagIds.filter { it in tagIds },
+            customTagIds = emptyList(),
+        )
+    })
 }
 
 @Serializable
@@ -56,7 +114,10 @@ data class ExportEntry(
     val episodesProgress: Int,
     val rewatches: Int,
     val type: Int,
-    val references: List<ExportReference>
+    val references: List<ExportReference>,
+    @OptIn(ExperimentalSerializationApi::class)
+    @EncodeDefault(EncodeDefault.Mode.NEVER)
+    val customTagIds: List<Int> = emptyList(),
 )
 
 @Serializable
@@ -158,7 +219,8 @@ object ExportController {
         return ExportData(
             entries = exportEntries,
             tags = exportTags,
-            version = if (exportEntries.any { entry -> entry.references.any { it.progress != null || it.total != null || it.status != null } }) 3 else 1,
+            // Reserve version 1's permissive tag repair for historical exports.
+            version = 3,
         )
     }
 
@@ -167,7 +229,7 @@ object ExportController {
     }
 
     fun importFromJson(jsonString: String): ExportData {
-        return json.decodeFromString<ExportData>(jsonString)
+        return json.decodeFromString<ExportData>(jsonString).normalizeBetaTags().also { it.validateRestoreMetadata() }
     }
 
     fun convertFromExportData(
@@ -229,7 +291,11 @@ object ExportController {
     private fun portableJson(entries: List<AnimeEntryEntity>, references: Map<Int, List<ReferenceEntity>>, tags: List<TagEntity>): String {
         val data = convertToExportData(entries, references, tags)
         val portable = if (supportsPortableArtwork) data.withPortableArtwork(Path.of(ImageController.imagesDir.absolutePath())) else data
-        val json = exportToJson(portable)
+        return checkedBackupJson(portable)
+    }
+
+    private fun checkedBackupJson(data: ExportData): String {
+        val json = exportToJson(data)
         if (json.encodeToByteArray().size > MAX_BACKUP_FILE_BYTES) throw ArtworkBackupLimitException("Backup file is too large.")
         return json
     }
@@ -252,26 +318,82 @@ object ExportController {
         }
     }
 
-    suspend fun importFromFile(): Result<ExportData> {
-        val file = FileController.chooseFile(listOf("json"))
-            ?: return Result.failure(Exception("No file selected"))
+    internal suspend fun inspectRestoreFile(): Result<LibraryRestorePreview?> {
         return try {
-            val data = withContext(Dispatchers.IO) {
-                if (supportsPortableArtwork) {
-                    val bytes = Files.newInputStream(Path.of(file.absolutePath())).use { it.readNBytes(MAX_BACKUP_FILE_BYTES + 1) }
-                    require(bytes.size <= MAX_BACKUP_FILE_BYTES) { "Backup file is too large." }
-                    importFromJson(bytes.decodeToString(throwOnInvalidSequence = true))
+            val file = FileController.chooseFile(listOf("json")) ?: return Result.success(null)
+            val preview = withContext(Dispatchers.IO) {
+                val bytes = if (supportsPortableArtwork) {
+                    Files.newInputStream(Path.of(file.absolutePath())).use { it.readNBytes(MAX_BACKUP_FILE_BYTES + 1) }
                 } else {
-                    importFromJson(readJsonFromFile(file)).also {
-                        require(it.artwork.isEmpty() && it.version != 2 && !it.portableArtwork) { "This platform does not support artwork backups yet." }
-                    }
+                    file.readBytes()
                 }
+                require(bytes.size <= MAX_BACKUP_FILE_BYTES) { "Backup file is too large." }
+                val json = bytes.decodeToString(throwOnInvalidSequence = true)
+                LibraryRestorePreview.inspect(json, supportsPortableArtwork)
             }
-            Result.success(data)
+            Result.success(preview)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    // Android has no durable publisher, and the Windows default JVM provider does
+    // not support opening directories for the required flush. Runtime I/O failures
+    // on otherwise supported platforms are still checked during publication.
+    internal val recoveryUnavailableReason: String?
+        get() = when {
+            !supportsPortableArtwork -> "Durable recovery backups are not supported on this platform."
+            System.getProperty("os.name", "").startsWith("Windows", ignoreCase = true) ->
+                "Durable recovery backups are not supported on Windows."
+            else -> null
+        }
+
+    internal suspend fun createRecoveryBackup(snapshot: LibrarySnapshot): String = withContext(Dispatchers.IO) {
+        recoveryUnavailableReason?.let { error(it) }
+        // Keep recovery files separate so the next periodic run cannot rotate them away.
+        val directory = Path.of(backupsDir.absolutePath()).resolve("recovery")
+        writeRecoveryBackup(directory, snapshot)
+    }
+
+    internal fun writeRecoveryBackup(directory: Path, snapshot: LibrarySnapshot): String {
+        require(directory.fileSystem == FileSystems.getDefault()) { "Recovery backups require the local filesystem provider." }
+        val (entries, references, tags) = snapshot
+        val data = convertToExportData(entries, references, tags).also { it.validateRestoreMetadata() }
+            .withRecoveryArtwork()
+        val json = checkedBackupJson(data)
+        return publishDurableRecovery(Files.createDirectories(directory).toRealPath(), json).toString()
+    }
+
+    private fun syncRecoveryDirectory(directory: Path) {
+        try {
+            FileChannel.open(directory, READ).use { it.force(true) }
+        } catch (e: Exception) {
+            throw java.io.IOException("Could not sync the recovery backup directory: $directory.", e)
+        }
+    }
+
+    private fun publishDurableRecovery(directory: Path, json: String): Path {
+        // Preflight directory sync before writing anything. In particular, the default
+        // Windows JVM provider may not allow a channel to be opened on a directory.
+        val directories = generateSequence(directory) { it.parent }.toList()
+        directories.forEach(::syncRecoveryDirectory)
+        val temporary = Files.createTempFile(directory, ".recovery-", ".tmp")
+        try {
+            FileChannel.open(temporary, WRITE).use { channel ->
+                val bytes = ByteBuffer.wrap(json.encodeToByteArray())
+                while (bytes.hasRemaining()) channel.write(bytes)
+                channel.force(true)
+            }
+            val published = directory.resolve("recovery_${System.currentTimeMillis()}_${UUID.randomUUID()}.json")
+            Files.move(temporary, published, ATOMIC_MOVE)
+            // Persist the rename AND any freshly created ancestors. Retry the whole chain
+            // even if a prior failed attempt left visible but unsynced directories behind.
+            directories.forEach(::syncRecoveryDirectory)
+            return published
+        } finally {
+            Files.deleteIfExists(temporary)
         }
     }
 

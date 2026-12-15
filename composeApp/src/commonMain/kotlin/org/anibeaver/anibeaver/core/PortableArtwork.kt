@@ -3,6 +3,8 @@ package org.anibeaver.anibeaver.core
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
+import java.nio.file.NoSuchFileException
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.Base64
 import java.util.UUID
 
@@ -15,22 +17,52 @@ private val assetKey = Regex("[a-f0-9-]{36}\\.(jpg|jpeg|png|webp|gif|img)")
 private val extensions = setOf("jpg", "jpeg", "png", "webp", "gif")
 
 internal fun ExportData.withPortableArtwork(imagesDir: Path): ExportData {
+    val root = imagesDir.toAbsolutePath().normalize()
+    return bundleArtwork(
+        resolve = { path ->
+            val file = Path.of(path).toAbsolutePath().normalize()
+            file.takeIf { it.parent == root && Files.isRegularFile(it, NOFOLLOW_LINKS) }
+        },
+        open = { Files.newInputStream(it, NOFOLLOW_LINKS) },
+        keySeed = { it.fileName.toString() },
+    )
+}
+
+/** Only for current database snapshots, never for paths from a selected backup. */
+internal fun ExportData.withRecoveryArtwork(): ExportData = bundleArtwork(
+    resolve = { path ->
+        val file = Path.of(path).toAbsolutePath()
+        // Current artwork can be visible via an external path or symlink. Missing files
+        // have no bytes to preserve; other I/O failures must abort recovery.
+        try {
+            file.takeIf { Files.readAttributes(it, BasicFileAttributes::class.java).isRegularFile }
+        } catch (_: NoSuchFileException) {
+            null
+        }
+    },
+    open = { Files.newInputStream(it) },
+    keySeed = { it.toString() },
+)
+
+private fun ExportData.bundleArtwork(
+    resolve: (String) -> Path?,
+    open: (Path) -> java.io.InputStream,
+    keySeed: (Path) -> String,
+): ExportData {
     val keysByPath = mutableMapOf<Path, String>()
     val assets = linkedMapOf<String, String>()
     var total = 0
-    val root = imagesDir.toAbsolutePath().normalize()
 
     fun include(path: String): String {
         if (path.isBlank()) return ""
-        val file = Path.of(path).toAbsolutePath().normalize()
-        if (file.parent != root || !Files.isRegularFile(file, NOFOLLOW_LINKS)) return ""
+        val file = resolve(path) ?: return ""
         return keysByPath.getOrPut(file) {
             val ext = file.fileName.toString().substringAfterLast('.', "").lowercase().takeIf { it in extensions } ?: "img"
-            val bytes = Files.newInputStream(file, NOFOLLOW_LINKS).use { it.readNBytes(MAX_IMAGE_BYTES + 1) }
+            val bytes = open(file).use { it.readNBytes(MAX_IMAGE_BYTES + 1) }
             if (bytes.size > MAX_IMAGE_BYTES) throw ArtworkBackupLimitException("Artwork exceeds the per-image backup size limit.")
             total += bytes.size
             if (total > MAX_TOTAL_BYTES) throw ArtworkBackupLimitException("Artwork exceeds the total backup size limit.")
-            val key = "${UUID.nameUUIDFromBytes(file.fileName.toString().encodeToByteArray())}.$ext"
+            val key = "${UUID.nameUUIDFromBytes(keySeed(file).encodeToByteArray())}.$ext"
             assets[key] = Base64.getEncoder().encodeToString(bytes)
             key
         }
@@ -43,14 +75,43 @@ internal fun ExportData.withPortableArtwork(imagesDir: Path): ExportData {
 }
 
 internal fun ExportData.materializeArtwork(imagesDir: Path, onCreated: (Path) -> Unit = {}): ExportData {
+    return materializeArtwork(imagesDir, decodePortableArtwork(), onCreated)
+}
+
+internal fun ExportData.decodePortableArtwork(): Map<String, ByteArray> {
+    if (!usesPortableArtwork) return emptyMap()
+    var total = 0
+    val referenced = entries.flatMap { listOf(it.coverArtLocalPath, it.bannerArtLocalPath) }.filter { it.isNotEmpty() }.toSet()
+    require(referenced == artwork.keys && referenced.all(assetKey::matches)) { "Invalid artwork references in backup." }
+    return artwork.mapValues { (_, encoded) ->
+        require(encoded.length <= (MAX_IMAGE_BYTES + 2) / 3 * 4) { "Artwork is too large." }
+        Base64.getDecoder().decode(encoded).also { bytes ->
+            require(bytes.size <= MAX_IMAGE_BYTES) { "Artwork is too large." }
+            total += bytes.size
+            require(total <= MAX_TOTAL_BYTES) { "Backup artwork is too large." }
+        }
+    }
+}
+
+internal val ExportData.usesPortableArtwork get() = version == 2 || portableArtwork || artwork.isNotEmpty()
+
+internal fun String.isRemoteArtwork(): Boolean {
+    val scheme = runCatching { java.net.URI(this).scheme?.lowercase() }.getOrNull()
+    return scheme == "https" || scheme == "http"
+}
+
+internal fun ExportData.materializeArtwork(
+    imagesDir: Path,
+    decoded: Map<String, ByteArray>,
+    onCreated: (Path) -> Unit,
+): ExportData {
     fun remoteDestination(source: String): String {
-        val scheme = runCatching { java.net.URI(source).scheme?.lowercase() }.getOrNull()
-        return if (scheme == "https" || scheme == "http") {
+        return if (source.isRemoteArtwork()) {
             imagesDir.resolve("restored-${UUID.randomUUID()}.img").toAbsolutePath().toString()
         } else ""
     }
 
-    if (version == 1 || version == 3 && !portableArtwork && artwork.isEmpty()) {
+    if (!usesPortableArtwork) {
         val root = imagesDir.toAbsolutePath().normalize()
         fun existingManagedPath(path: String, source: String): String {
             val file = path.takeIf { it.isNotBlank() }?.let { runCatching { Path.of(it).toAbsolutePath().normalize() }.getOrNull() }
@@ -60,17 +121,7 @@ internal fun ExportData.materializeArtwork(imagesDir: Path, onCreated: (Path) ->
             entry.copy(coverArtLocalPath = existingManagedPath(entry.coverArtLocalPath, entry.coverArtSource), bannerArtLocalPath = existingManagedPath(entry.bannerArtLocalPath, entry.bannerArtSource))
         })
     }
-    var total = 0
-    val referenced = entries.flatMap { listOf(it.coverArtLocalPath, it.bannerArtLocalPath) }.filter { it.isNotEmpty() }.toSet()
-    require(referenced == artwork.keys && referenced.all(assetKey::matches)) { "Invalid artwork references in backup." }
-    val decoded = artwork.mapValues { (_, encoded) ->
-        require(encoded.length <= (MAX_IMAGE_BYTES + 2) / 3 * 4) { "Artwork is too large." }
-        Base64.getDecoder().decode(encoded).also { bytes ->
-            require(bytes.size <= MAX_IMAGE_BYTES) { "Artwork is too large." }
-            total += bytes.size
-            require(total <= MAX_TOTAL_BYTES) { "Backup artwork is too large." }
-        }
-    }
+
     val created = mutableListOf<Path>()
     try {
         if (decoded.isNotEmpty()) Files.createDirectories(imagesDir)

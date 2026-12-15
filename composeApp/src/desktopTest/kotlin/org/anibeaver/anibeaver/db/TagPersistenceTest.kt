@@ -258,6 +258,7 @@ class TagPersistenceTest {
         return ExportData(
             entries = listOf(valid, valid.copy(id = 11, genreTagIds = listOf(999))),
             tags = listOf(ExportTag(2, "New tag", "#ffffff", "GENRE")),
+            version = 3,
         )
     }
 

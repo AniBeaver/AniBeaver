@@ -1,13 +1,20 @@
 package org.anibeaver.anibeaver.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.*
+import org.anibeaver.anibeaver.db.RecoveryBackupFailedException
+import org.anibeaver.anibeaver.db.RestoreRolledBackException
 import org.anibeaver.anibeaver.ui.components.ColorPicker
 import org.anibeaver.anibeaver.ui.components.basic.IntPicker
 import org.anibeaver.anibeaver.ui.components.showAlert
@@ -26,6 +33,32 @@ fun SettingsScreen(
     var showAniListLibrary by remember { mutableStateOf(false) }
     if (showWatchlistPreview) WatchlistPreviewDialog { showWatchlistPreview = false }
     if (showAniListLibrary) AniListLibraryDialog(viewModel) { showAniListLibrary = false }
+
+    var restorePreview by remember { mutableStateOf<LibraryRestorePreview?>(null) }
+    var inspectingRestore by remember { mutableStateOf(false) }
+    val recoveryUnavailableReason = ExportController.recoveryUnavailableReason
+    restorePreview?.let { preview ->
+        LibraryRestoreFlow(
+            summary = preview.summary,
+            recoveryUnavailableReason = recoveryUnavailableReason,
+            onDismiss = { restorePreview = null },
+            apply = { recovery -> viewModel.applyLibraryRestore(preview, recovery) },
+            onRestored = { path ->
+                restorePreview = null
+                if (path == null) showAlert("Library restored.")
+                else showConfirmation(
+                    message = "Library restored.\n\nRecovery backup: $path",
+                    acceptText = "Open Folder",
+                    cancelText = "Close",
+                    onAccept = { FileController.openFileInExplorer(path) },
+                )
+            },
+            onRestoreError = { error ->
+                restorePreview = null
+                showAlert("Restore failed.\n\n${error.message ?: "Unknown error"}")
+            },
+        )
+    }
 
     var backupInterval by remember { mutableStateOf(currentSettings.backupIntervalMinutes) }
     var maxBackups by remember { mutableStateOf(currentSettings.maxBackupsToKeep) }
@@ -94,26 +127,24 @@ fun SettingsScreen(
                     Text("Export Entries")
                 }
 
-                Button(onClick = {
-                    showConfirmation(
-                        message = "Import will replace all entries and may overwrite tags with matching IDs. Continue?",
-                        acceptText = "Choose Backup",
-                        cancelText = "Cancel",
-                        onAccept = {
-                            coroutineScope.launch {
-                                val result = viewModel.importEntries()
-                                if (result.isSuccess) {
-                                    showAlert("Entries imported successfully!")
-                                } else {
-                                    showAlert("Failed to import entries.\n\n${result.exceptionOrNull()?.message ?: "Unknown error"}")
-                                }
-                            }
+                Button(enabled = !inspectingRestore && restorePreview == null, onClick = {
+                    inspectingRestore = true
+                    coroutineScope.launch {
+                        try {
+                            viewModel.inspectLibraryRestore().fold(
+                                onSuccess = { restorePreview = it },
+                                onFailure = { showAlert("Could not inspect backup.\n\n${it.message ?: "Unknown error"}") },
+                            )
+                        } finally {
+                            inspectingRestore = false
                         }
-                    )
+                    }
                 }) {
                     Text("Import Entries")
                 }
             }
+            Text("Choose a backup to preview a full library replacement. Nothing changes until you confirm.")
+            if (recoveryUnavailableReason != null) Text(recoveryUnavailableReason)
         }
 
         SettingsSection("Backups") {
@@ -280,6 +311,100 @@ fun SettingsScreen(
             }
         }
     }
+}
+
+@Composable
+internal fun LibraryRestoreFlow(
+    summary: LibraryRestoreSummary,
+    recoveryUnavailableReason: String?,
+    onDismiss: () -> Unit,
+    apply: suspend (Boolean) -> Result<String?>,
+    onRestored: (String?) -> Unit,
+    onRestoreError: (Throwable) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var applying by remember { mutableStateOf(false) }
+    var safeFailure by remember { mutableStateOf<String?>(null) }
+    LibraryRestoreDialog(
+        summary = summary,
+        applying = applying,
+        recoveryUnavailableReason = recoveryUnavailableReason,
+        safeFailure = safeFailure,
+        onDismiss = onDismiss,
+        onConfirm = confirm@{ recovery ->
+            if (applying) return@confirm
+            applying = true
+            safeFailure = null
+            scope.launch {
+                try {
+                    apply(recovery).fold(onRestored) { error ->
+                        if (error is RecoveryBackupFailedException || error is RestoreRolledBackException) safeFailure = error.message
+                        else onRestoreError(error)
+                    }
+                } finally {
+                    applying = false
+                }
+            }
+        },
+    )
+}
+
+@Composable
+internal fun LibraryRestoreDialog(
+    summary: LibraryRestoreSummary,
+    applying: Boolean,
+    recoveryUnavailableReason: String? = null,
+    safeFailure: String? = null,
+    onDismiss: () -> Unit,
+    onConfirm: (createRecoveryBackup: Boolean) -> Unit,
+) {
+    var skipRecovery by remember { mutableStateOf(false) }
+    AlertDialog(
+        onDismissRequest = { if (!applying) onDismiss() },
+        properties = DialogProperties(dismissOnBackPress = !applying, dismissOnClickOutside = !applying),
+        title = { Text("Restore Library") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (recoveryUnavailableReason != null) Text(recoveryUnavailableReason, color = MaterialTheme.colorScheme.error)
+                if (safeFailure != null) Text(safeFailure, color = MaterialTheme.colorScheme.error)
+                Text("This replaces all current entries, seasons and references, and tags, including unused tags. It does not merge libraries.")
+                Text("Entries: ${summary.entries} (${summary.anime} anime, ${summary.manga} manga)")
+                Text("Seasons and references: ${summary.references} · Tags: ${summary.tags}")
+                Text("Bundled artwork files: ${summary.bundledArtwork}")
+                if (summary.remoteArtworkSlots > 0) {
+                    Text("Artwork slots with a remote source but no bundled file: ${summary.remoteArtworkSlots}")
+                }
+                if (summary.artworkOmittedOnThisPlatform) {
+                    Text("Artwork will not be restored on this platform.")
+                } else if (summary.legacyArtworkPaths) {
+                    Text("This backup has legacy artwork paths. Local files may not be available on this device.")
+                }
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).toggleable(
+                        value = skipRecovery,
+                        enabled = !applying,
+                        role = Role.Checkbox,
+                        onValueChange = { skipRecovery = it },
+                    ),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Checkbox(checked = skipRecovery, onCheckedChange = null, enabled = !applying)
+                    Text("Skip recovery backup")
+                }
+                if (skipRecovery) Text("No recovery backup will be created.", color = MaterialTheme.colorScheme.error)
+                else if (recoveryUnavailableReason == null) Text("A recovery backup will be created first.")
+                if (applying) Text("Restoring library…")
+            }
+        },
+        dismissButton = { TextButton(enabled = !applying, onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = {
+            Button(
+                enabled = !applying && (skipRecovery || recoveryUnavailableReason == null),
+                onClick = { onConfirm(!skipRecovery) },
+            ) { Text(if (skipRecovery) "Replace Without Backup" else "Replace Library") }
+        },
+    )
 }
 
 @Composable

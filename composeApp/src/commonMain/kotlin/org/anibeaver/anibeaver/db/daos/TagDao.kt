@@ -58,6 +58,9 @@ interface TagDao {
     @Query("DELETE FROM TagEntity WHERE id = :id")
     suspend fun deleteTagById(id: Int)
 
+    @Query("DELETE FROM TagEntity")
+    suspend fun deleteAllTags()
+
     @Query("UPDATE TagEntity SET name = :name, color = :color, type = :type WHERE id = :id")
     suspend fun updateTagDetails(id: Int, name: String, color: String, type: TagType): Int
 }

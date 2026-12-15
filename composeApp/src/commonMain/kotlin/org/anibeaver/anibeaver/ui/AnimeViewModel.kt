@@ -5,8 +5,6 @@ import androidx.lifecycle.viewModelScope
 import io.github.vinceglb.filekit.absolutePath
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -15,7 +13,9 @@ import kotlinx.coroutines.sync.withLock
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.ExportController
 import org.anibeaver.anibeaver.core.ImageController
-import org.anibeaver.anibeaver.core.materializeArtwork
+import org.anibeaver.anibeaver.core.LibraryRestorePreview
+import org.anibeaver.anibeaver.core.supportsPortableArtwork
+import org.anibeaver.anibeaver.db.applyLibraryRestore
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.FilterData
@@ -36,14 +36,12 @@ import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
 import org.anibeaver.anibeaver.db.getRoomDatabase
 import org.anibeaver.anibeaver.db.readLibrarySnapshot
-import org.anibeaver.anibeaver.db.restoreLibrary
 import org.anibeaver.anibeaver.db.saveEntry
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.modals.defaultFilterData
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
 import java.nio.file.Path
-import java.nio.file.Files
 
 class AnimeViewModel(
 ) : ViewModel(), KoinComponent {
@@ -249,35 +247,21 @@ class AnimeViewModel(
         ImageController.cleanUpImagesDir(usedPaths)
     }
 
-    suspend fun importEntries(): Result<Unit> {
-        val importResult = ExportController.importFromFile()
-        if (importResult.isFailure) {
-            return Result.failure(importResult.exceptionOrNull()!!)
-        }
+    internal suspend fun inspectLibraryRestore() = ExportController.inspectRestoreFile()
 
-        val exportData = importResult.getOrNull()!!
-
+    internal suspend fun applyLibraryRestore(preview: LibraryRestorePreview, createRecoveryBackup: Boolean): Result<String?> {
         return try {
-            artworkRestoreLock.withLock {
-                val createdArtwork = mutableListOf<Path>()
-                val restored = if (org.anibeaver.anibeaver.core.supportsPortableArtwork) withContext(Dispatchers.IO) {
-                    exportData.materializeArtwork(Path.of(ImageController.imagesDir.absolutePath())) { createdArtwork.add(it) }
-                } else exportData
-                try {
-                    database.restoreLibrary(restored)
-                } catch (e: CancellationException) {
-                    // Commit may already have succeeded; database-backed cleanup can reclaim unused files.
-                    throw e
-                } catch (e: Exception) {
-                    withContext(Dispatchers.IO) {
-                        createdArtwork.forEach { runCatching { Files.deleteIfExists(it) } }
-                    }
-                    throw e
-                }
+            val recovery = artworkRestoreLock.withLock {
+                val path = database.applyLibraryRestore(
+                    preview,
+                    recoveryBackup = if (createRecoveryBackup) ExportController::createRecoveryBackup else null,
+                    imagesDir = if (supportsPortableArtwork) ({ Path.of(ImageController.imagesDir.absolutePath()) }) else null,
+                )
                 EntriesController.clearAllEntries()
                 reloadTagsAndEntries()
+                path
             }
-            Result.success(Unit)
+            Result.success(recovery)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
