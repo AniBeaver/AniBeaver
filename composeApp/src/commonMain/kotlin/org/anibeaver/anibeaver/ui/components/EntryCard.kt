@@ -256,9 +256,10 @@ fun EntryCard(
                             val rewatches = entry.entryData.rewatches
                             val unitLabel = if (forManga) "chs" else "eps"
                             val rereadLabel = if (forManga) "rereads" else "rewatches"
+                            val progressLabel = if (epsTotal == 0) "$epsProgress / ?" else "$epsProgress/$epsTotal"
 
                             Text(
-                                "$epsProgress/$epsTotal $unitLabel (${rewatches}x $rereadLabel) • $year • $schedule • [$status]",
+                                "$progressLabel $unitLabel (${rewatches}x $rereadLabel) • $year • $schedule • [$status]",
                                 fontSize = 11.sp,
                                 color = Color.White.copy(alpha = 0.9f),
                                 maxLines = 1,
