@@ -11,6 +11,8 @@ import org.koin.core.context.startKoin
 
 @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
 fun main() {
+    configureDesktopUiScale()
+
     startKoin {
         modules(sharedModule, platformModule)
     }

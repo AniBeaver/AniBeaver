@@ -23,6 +23,12 @@ This is a Beta version. There are plans for more functionality (sync with AniLis
 Any and all concerns/suggestions with functionality/user experience/potential bugs are welcome in our Discord.
 
 
+## Linux desktop scaling
+
+If the interface is too small or too large, set `ANIBEAVER_UI_SCALE` for the launcher, for example `ANIBEAVER_UI_SCALE=2 ./AniBeaver`. Values from `1` to `4` are accepted and rounded to the nearest whole scale on Linux/X11. Explicit Java settings (`-Dsun.java2d.uiScale=…` or `-Dsun.java2d.uiScale.enabled=false`) take priority.
+
+Without an app override, AniBeaver uses the focused monitor's scale at startup on Hyprland when `xwayland:force_zero_scaling` is enabled and `hyprctl` can report the scale. Otherwise it leaves the default unchanged. `QT_SCALE_FACTOR` is not used.
+
 ## Roadmap
 
 You can view our detailed roadmap and feature progress on our [GitHub Project Board](https://github.com/AniBeaver/AniBeaver/projects).
