@@ -123,17 +123,11 @@ object ImageController {
         return null
     }
 
-    fun cleanUpImagesDir() {
+    fun cleanUpImagesDir(allUsedPaths: Set<String>) {
         if (!imagesDir.exists()) {
             return
         }
 
-        val allUsedPaths = EntriesController.entries.flatMap { entry ->
-            listOfNotNull(
-                entry.entryData.coverArt.localPath.takeIf { it.isNotBlank() },
-                entry.entryData.bannerArt.localPath.takeIf { it.isNotBlank() }
-            )
-        }.toSet()
 
         val filesInDir = FileController.listFiles(imagesDir)
 

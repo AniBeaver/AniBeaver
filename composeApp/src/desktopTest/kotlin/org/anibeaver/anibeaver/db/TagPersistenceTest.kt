@@ -6,7 +6,10 @@ import org.anibeaver.anibeaver.core.ExportData
 import org.anibeaver.anibeaver.core.ExportEntry
 import org.anibeaver.anibeaver.core.ExportReference
 import org.anibeaver.anibeaver.core.ExportTag
+import org.anibeaver.anibeaver.core.ExportController
 import org.anibeaver.anibeaver.core.TagsController
+import org.anibeaver.anibeaver.core.materializeArtwork
+import org.anibeaver.anibeaver.core.withPortableArtwork
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
 import org.anibeaver.anibeaver.db.entities.EntryTagEntity
@@ -18,10 +21,57 @@ import kotlin.io.path.absolutePathString
 import kotlin.io.path.deleteIfExists
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertContentEquals
 import kotlin.test.assertFails
 import kotlin.test.assertFailsWith
 
 class TagPersistenceTest {
+    @Test
+    fun portableBackupRestoresArtworkAndReferencesInFreshLibrary() = withDatabaseFile { path ->
+        val root = path.parent
+        val cover = root.resolve("fixture.png")
+        val bytes = java.util.Base64.getDecoder().decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jqo0AAAAASUVORK5CYII="
+        )
+        Files.write(cover, bytes)
+        val source = backupWithMissingTag().let { fixture ->
+            fixture.copy(entries = listOf(fixture.entries.first().copy(coverArtSource = "custom", coverArtLocalPath = cover.toString())))
+        }
+        val portable = source.withPortableArtwork(root)
+        val json = ExportController.exportToJson(portable)
+        kotlin.test.assertFalse(cover.toString() in json)
+        Files.delete(cover)
+        val target = Files.createDirectory(root.resolve("restored"))
+        try {
+            val restored = ExportController.importFromJson(json).materializeArtwork(target)
+            withOpenDatabase(path) { it.restoreLibrary(restored) }
+            withOpenDatabase(path) { database ->
+                val entry = database.getDao().getAll().single()
+                val image = Path.of(entry.coverArtLocalPath)
+                assertEquals(target, image.parent)
+                assertContentEquals(bytes, Files.readAllBytes(image))
+                assertEquals("custom", entry.coverArtSource)
+                assertEquals(listOf("Replacement season"), database.referenceDao().getByEntryId(entry.id).map { it.note })
+                assertEquals(listOf("New tag"), database.tagDao().getEntriesWithTags().single().tags.map { it.name })
+            }
+        } finally {
+            Files.list(target).use { files -> files.forEach { it.deleteIfExists() } }
+            target.deleteIfExists()
+        }
+    }
+
+    @Test
+    fun rejectsBackupArtworkPathsBeforeWritingAnyFiles() = withDatabaseFile { path ->
+        val source = backupWithMissingTag()
+        val invalid = source.copy(
+            version = 2,
+            entries = listOf(source.entries.first().copy(coverArtLocalPath = "../outside.png")),
+            artwork = mapOf("../outside.png" to "YQ=="),
+        )
+        assertFailsWith<IllegalArgumentException> { invalid.materializeArtwork(path.parent) }
+        Files.list(path.parent).use { assertEquals(0L, it.count()) }
+    }
+
     @Test
     fun backupUsesLiveTagLinksAndCategoriesRatherThanStaleEntryColumns() = withDatabaseFile { path ->
         val retired = TagEntity(1, "Retired", "#ffffff", TagType.GENRE)

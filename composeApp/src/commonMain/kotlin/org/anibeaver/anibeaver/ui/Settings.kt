@@ -62,7 +62,14 @@ fun SettingsScreen(
 
             Button(onClick = {
                 coroutineScope.launch {
-                    val filePath = viewModel.exportEntries()
+                    val filePath = try {
+                        viewModel.exportEntries()
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        showAlert("Export failed: ${e.message ?: "Unknown error"}")
+                        return@launch
+                    }
                     if (filePath != null) {
                         showConfirmation(
                             message = "Entries exported successfully!\n\nFile: $filePath\n\nOpen containing folder?",
@@ -123,8 +130,10 @@ fun SettingsScreen(
 
 
             Button(onClick = {
-                ImageController.cleanUpImagesDir()
-                showAlert("Cleaned up unused images!")
+                coroutineScope.launch {
+                    viewModel.cleanUpUnusedArtwork()
+                    showAlert("Cleaned up unused images!")
+                }
             }) {
                 Text("Clean Up Images")
             }
@@ -206,8 +215,14 @@ fun SettingsScreen(
 
                 Button(onClick = {
                     coroutineScope.launch {
-                        viewModel.createBackup()
-                        showAlert("Backup created successfully!")
+                        try {
+                            viewModel.createBackup()
+                            showAlert("Backup created successfully!")
+                        } catch (e: kotlinx.coroutines.CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            showAlert("Backup failed: ${e.message ?: "Unknown error"}")
+                        }
                     }
                 }) {
                     Text("Create Backup Now")

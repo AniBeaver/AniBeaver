@@ -1,6 +1,16 @@
 package org.anibeaver.anibeaver.core
 
 import io.github.vinceglb.filekit.*
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption.ATOMIC_MOVE
+import java.security.MessageDigest
+import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 import org.anibeaver.anibeaver.core.datastructures.TagType
@@ -12,9 +22,11 @@ import org.anibeaver.anibeaver.db.entities.TagEntity
 data class ExportData(
     val entries: List<ExportEntry>,
     val tags: List<ExportTag>,
-    val version: Int = 1
+    val version: Int = 1,
+    val artwork: Map<String, String> = emptyMap(),
 ) {
     init {
+        require(version in 1..2) { "Unsupported backup version." }
         require(entries.none { it.id == 0 }) { "The backup contains an entry without a persisted ID." }
         require(entries.map { it.id }.toSet().size == entries.size) {
             "The backup contains duplicate entry IDs."
@@ -69,6 +81,8 @@ object ExportController {
         ignoreUnknownKeys = true
         encodeDefaults = true
     }
+
+    private val backupLock = Mutex()
 
     private val backupsDir get() = FileKit.filesDir / "backups"
     private val lastBackupHashFile get() = backupsDir / ".last_backup_hash"
@@ -194,131 +208,119 @@ object ExportController {
         }
     }
 
+    private fun portableJson(entries: List<AnimeEntryEntity>, references: Map<Int, List<ReferenceEntity>>, tags: List<TagEntity>): String {
+        val data = convertToExportData(entries, references, tags)
+        val portable = if (supportsPortableArtwork) data.withPortableArtwork(Path.of(ImageController.imagesDir.absolutePath())) else data
+        val json = exportToJson(portable)
+        if (json.encodeToByteArray().size > MAX_BACKUP_FILE_BYTES) throw ArtworkBackupLimitException("Backup file is too large.")
+        return json
+    }
+
     suspend fun exportToFile(
         entries: List<AnimeEntryEntity>,
         referencesMap: Map<Int, List<ReferenceEntity>>,
-        tags: List<TagEntity>
+        tags: List<TagEntity>,
     ): String? {
-        val exportData = convertToExportData(entries, referencesMap, tags)
-        val jsonString = exportToJson(exportData)
-
         val directory = FileController.chooseDirectory() ?: return null
-        val fileName = "anibeaver_export_${System.currentTimeMillis()}.json"
-        val file = directory / fileName
-
-        writeJsonToFile(file, jsonString)
-        return file.path
+        return withContext(Dispatchers.IO) {
+            val json = portableJson(entries, referencesMap, tags)
+            if (supportsPortableArtwork) {
+                writeAtomically(Path.of(directory.absolutePath()), "anibeaver_export", json).toString()
+            } else {
+                val file = directory / "anibeaver_export_${System.currentTimeMillis()}.json"
+                writeJsonToFile(file, json)
+                file.path
+            }
+        }
     }
 
     suspend fun importFromFile(): Result<ExportData> {
         val file = FileController.chooseFile(listOf("json"))
             ?: return Result.failure(Exception("No file selected"))
-
         return try {
-            val jsonString = readJsonFromFile(file)
-            val data = importFromJson(jsonString)
+            val data = withContext(Dispatchers.IO) {
+                if (supportsPortableArtwork) {
+                    val bytes = Files.newInputStream(Path.of(file.absolutePath())).use { it.readNBytes(MAX_BACKUP_FILE_BYTES + 1) }
+                    require(bytes.size <= MAX_BACKUP_FILE_BYTES) { "Backup file is too large." }
+                    importFromJson(bytes.decodeToString(throwOnInvalidSequence = true))
+                } else {
+                    importFromJson(readJsonFromFile(file)).also {
+                        require(it.version == 1) { "This platform does not support artwork backups yet." }
+                    }
+                }
+            }
             Result.success(data)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            e.printStackTrace()
-            val errorMessage = e.message ?: e.toString()
-            val simplifiedMessage = errorMessage
-                .replace("org.anibeaver.anibeaver.core.", "")
-                .replace("org.anibeaver.anibeaver.", "")
-                .replace("kotlinx.serialization.", "")
-            Result.failure(Exception(simplifiedMessage))
-        }
-    }
-
-    private fun createBackupsDir() {
-        FileController.createDirectory(backupsDir)
-    }
-
-    private fun getBackupFiles(): List<PlatformFile> {
-        return FileController.listFiles(backupsDir) { file ->
-            file.name.startsWith("backup_") && file.name.endsWith(".json")
-        }.sortedBy { it.name }
-    }
-
-    private fun deleteOldestBackup(backupFiles: List<PlatformFile>) {
-        if (backupFiles.isNotEmpty()) {
-            FileController.deleteFile(backupFiles.first())
+            Result.failure(e)
         }
     }
 
     suspend fun createBackup(
         entries: List<AnimeEntryEntity>,
         referencesMap: Map<Int, List<ReferenceEntity>>,
-        tags: List<TagEntity>
-    ) {
-        println("Backup made")
-        createBackupsDir()
-
-        val backupFiles = getBackupFiles()
-        val maxBackups = SettingsController.getMaxBackupsToKeep()
-        if (backupFiles.size >= maxBackups) {
-            deleteOldestBackup(backupFiles)
-        }
-
-        val exportData = convertToExportData(entries, referencesMap, tags)
-        val jsonString = exportToJson(exportData)
-
-        val fileName = "backup_${System.currentTimeMillis()}.json"
-        val file = backupsDir / fileName
-
-        writeJsonToFile(file, jsonString)
-        saveContentHash(jsonString)
-    }
-
-    private suspend fun getLastBackupHash(): String? {
-        return try {
-            if (lastBackupHashFile.exists()) {
-                FileController.textToFile(lastBackupHashFile)
-            } else {
-                null
-            }
-        } catch (_: Exception) {
-            null
-        }
-    }
-
-    private suspend fun saveContentHash(jsonString: String) {
-        try {
-            createBackupsDir()
-            val hash = jsonString.hashCode().toString()
-            FileController.textToFile(lastBackupHashFile, hash)
-        } catch (_: Exception) {
-        }
-    }
-
-    private suspend fun hasContentChanged(
-        entries: List<AnimeEntryEntity>,
-        referencesMap: Map<Int, List<ReferenceEntity>>,
-        tags: List<TagEntity>
-    ): Boolean {
-        val exportData = convertToExportData(entries, referencesMap, tags)
-        val jsonString = exportToJson(exportData)
-        val currentHash = jsonString.hashCode().toString()
-        val lastHash = getLastBackupHash()
-
-        return lastHash == null || currentHash != lastHash
-    }
-
-    private suspend fun shouldCreateAutoBackup(
-        entries: List<AnimeEntryEntity>,
-        referencesMap: Map<Int, List<ReferenceEntity>>,
-        tags: List<TagEntity>
-    ): Boolean {
-        return hasContentChanged(entries, referencesMap, tags)
-    }
+        tags: List<TagEntity>,
+    ) = saveBackup(entries, referencesMap, tags, force = true)
 
     suspend fun autoBackupIfNeeded(
         entries: List<AnimeEntryEntity>,
         referencesMap: Map<Int, List<ReferenceEntity>>,
-        tags: List<TagEntity>
-    ) {
-        if (shouldCreateAutoBackup(entries, referencesMap, tags)) {
-            createBackup(entries, referencesMap, tags)
+        tags: List<TagEntity>,
+    ) = saveBackup(entries, referencesMap, tags, force = false)
+
+    private suspend fun saveBackup(
+        entries: List<AnimeEntryEntity>,
+        references: Map<Int, List<ReferenceEntity>>,
+        tags: List<TagEntity>,
+        force: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        backupLock.withLock {
+            val json = try {
+                portableJson(entries, references, tags)
+            } catch (e: ArtworkBackupLimitException) {
+                if (force) throw e
+                // Keep periodic library recovery working even when artwork exceeds the portable limit.
+                exportToJson(convertToExportData(entries, references, tags)).also {
+                    require(it.encodeToByteArray().size <= MAX_BACKUP_FILE_BYTES) { "Library metadata exceeds the backup size limit." }
+                }
+            }
+            val digest = MessageDigest.getInstance("SHA-256").digest(json.encodeToByteArray())
+                .joinToString("") { "%02x".format(it.toInt() and 0xff) }
+            val directory = java.io.File(backupsDir.absolutePath())
+            val hashFile = java.io.File(lastBackupHashFile.absolutePath())
+            val lastHash = runCatching { hashFile.readText() }.getOrNull()
+            val oldFiles = FileController.listFiles(backupsDir) { it.name.startsWith("backup_") && it.name.endsWith(".json") }
+                .sortedBy { it.name }
+            if (!force && digest == lastHash && oldFiles.isNotEmpty()) return@withLock
+            FileController.createDirectory(backupsDir)
+            if (supportsPortableArtwork) {
+                writeAtomically(directory.toPath(), "backup", json)
+            } else {
+                val temporary = java.io.File.createTempFile(".backup-", ".tmp", directory)
+                try {
+                    temporary.writeText(json)
+                    check(temporary.renameTo(java.io.File(directory, "backup_${System.currentTimeMillis()}_${UUID.randomUUID()}.json"))) {
+                        "Could not publish the backup file."
+                    }
+                } finally {
+                    temporary.delete()
+                }
+            }
+            val excess = (oldFiles.size + 1 - SettingsController.getMaxBackupsToKeep().coerceAtLeast(1)).coerceAtLeast(0)
+            oldFiles.take(excess).forEach(FileController::deleteFile)
+            hashFile.writeText(digest)
+        }
+    }
+
+    private fun writeAtomically(directory: Path, prefix: String, json: String): Path {
+        val temp = Files.createTempFile(directory, ".$prefix-", ".tmp")
+        try {
+            Files.writeString(temp, json)
+            val file = directory.resolve("${prefix}_${System.currentTimeMillis()}_${UUID.randomUUID()}.json")
+            return Files.move(temp, file, ATOMIC_MOVE)
+        } finally {
+            Files.deleteIfExists(temp)
         }
     }
 }
-

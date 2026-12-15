@@ -2,13 +2,20 @@ package org.anibeaver.anibeaver.ui
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import io.github.vinceglb.filekit.absolutePath
 import androidx.room.RoomDatabase
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.ExportController
+import org.anibeaver.anibeaver.core.ImageController
+import org.anibeaver.anibeaver.core.materializeArtwork
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.FilterData
@@ -29,6 +36,8 @@ import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.modals.defaultFilterData
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
+import java.nio.file.Path
+import java.nio.file.Files
 
 class AnimeViewModel(
 ) : ViewModel(), KoinComponent {
@@ -37,6 +46,7 @@ class AnimeViewModel(
     val animeDao = database.getDao()
     private val tagDao: TagDao = database.tagDao()
     private val referenceDao = database.referenceDao()
+    private val artworkRestoreLock = Mutex()
 
     val entryController = EntriesController
 
@@ -258,6 +268,11 @@ class AnimeViewModel(
         ExportController.createBackup(entries, references, tags)
     }
 
+    suspend fun cleanUpUnusedArtwork() = artworkRestoreLock.withLock {
+        val usedPaths = animeDao.getAll().flatMap { listOf(it.coverArtLocalPath, it.bannerArtLocalPath) }.toSet()
+        ImageController.cleanUpImagesDir(usedPaths)
+    }
+
     suspend fun importEntries(): Result<Unit> {
         val importResult = ExportController.importFromFile()
         if (importResult.isFailure) {
@@ -267,9 +282,25 @@ class AnimeViewModel(
         val exportData = importResult.getOrNull()!!
 
         return try {
-            database.restoreLibrary(exportData)
-            EntriesController.clearAllEntries()
-            reloadTagsAndEntries()
+            artworkRestoreLock.withLock {
+                val createdArtwork = mutableListOf<Path>()
+                val restored = if (org.anibeaver.anibeaver.core.supportsPortableArtwork) withContext(Dispatchers.IO) {
+                    exportData.materializeArtwork(Path.of(ImageController.imagesDir.absolutePath())) { createdArtwork.add(it) }
+                } else exportData
+                try {
+                    database.restoreLibrary(restored)
+                } catch (e: CancellationException) {
+                    // Commit may already have succeeded; database-backed cleanup can reclaim unused files.
+                    throw e
+                } catch (e: Exception) {
+                    withContext(Dispatchers.IO) {
+                        createdArtwork.forEach { runCatching { Files.deleteIfExists(it) } }
+                    }
+                    throw e
+                }
+                EntriesController.clearAllEntries()
+                reloadTagsAndEntries()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
