@@ -15,7 +15,6 @@ import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
 import org.anibeaver.anibeaver.core.EntriesController
-import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.ui.components.CardGroup
 import org.anibeaver.anibeaver.ui.components.EntryCard
@@ -193,7 +192,7 @@ fun EntriesScreen(
                 show = showNewTagPopupFromManage,
                 onDismiss = { showNewTagPopupFromManage = false },
                 onConfirm = { name, color, type ->
-                    TagsController.addTag(name, color, type)
+                    viewModel.addStandaloneTag(name, color, type)
                     showNewTagPopupFromManage = false
                 },
                 initialType = newTagTypeFromManage,

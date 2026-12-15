@@ -15,8 +15,6 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.*
 import org.anibeaver.anibeaver.core.datastructures.*
@@ -178,8 +176,12 @@ fun EditEntryPopup(
             onConfirm = { selection ->
                 showAutofillPopup = false
                 selection?.let {
-                    CoroutineScope(Dispatchers.IO).launch {
-                        applyAutofillSelection(it)
+                    coroutineScope.launch {
+                        try {
+                            applyAutofillSelection(it)
+                        } catch (_: TagIdExhaustedException) {
+                            showAlert("Could not add more tags: tag ID space is exhausted.")
+                        }
                     }
                 }
             },
@@ -464,9 +466,13 @@ fun EditEntryPopup(
                         show = showNewTagPopup,
                         onDismiss = { showNewTagPopup = false },
                         onConfirm = { name, color, type ->
-                            val newId = TagsController.addTag(name, color, type)
-                            applyTagToThisEntry(newId, type)
-                            showNewTagPopup = false
+                            try {
+                                val newId = TagsController.addTag(name, color, type)
+                                applyTagToThisEntry(newId, type)
+                                showNewTagPopup = false
+                            } catch (_: TagIdExhaustedException) {
+                                showAlert("Could not add more tags: tag ID space is exhausted.")
+                            }
                         },
                         initialTagName = newTagInitialName,
                         initialType = newTagInitialType,

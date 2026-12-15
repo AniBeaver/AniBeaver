@@ -9,6 +9,12 @@ import org.anibeaver.anibeaver.db.relations.AnimeEntryWithTags
 
 @Dao
 interface TagDao {
+    @Insert
+    suspend fun insertTag(tag: TagEntity)
+
+    @RawQuery
+    suspend fun readTagIdSequence(query: RoomRawQuery): Long?
+
     @Upsert
     suspend fun upsertTag(tag: TagEntity)
 

@@ -6,6 +6,7 @@ import org.anibeaver.anibeaver.core.ExportData
 import org.anibeaver.anibeaver.core.ExportEntry
 import org.anibeaver.anibeaver.core.ExportReference
 import org.anibeaver.anibeaver.core.ExportTag
+import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
 import org.anibeaver.anibeaver.db.entities.EntryTagEntity
@@ -18,8 +19,80 @@ import kotlin.io.path.deleteIfExists
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFails
+import kotlin.test.assertFailsWith
 
 class TagPersistenceTest {
+    @Test
+    fun standaloneTagRejectsExhaustedIdSpaceWithoutReusingLowerIds() = withDatabaseFile { path ->
+        val highest = TagEntity(Int.MAX_VALUE, "Last", "#123456", TagType.GENRE)
+        withOpenDatabase(path) { db ->
+            db.tagDao().upsertTag(highest)
+            TagsController.clear()
+            try {
+                assertFailsWith<IllegalStateException> {
+                    createStandaloneTag(db.tagDao(), "New", "#ffffff", TagType.GENRE)
+                }
+                assertEquals(listOf(highest), db.tagDao().getAllTags())
+            } finally {
+                TagsController.clear()
+            }
+        }
+    }
+
+    @Test
+    fun standaloneTagDoesNotReuseDeletedTagIdAfterRestart() = withDatabaseFile { path ->
+        val removed = TagEntity(8, "Removed", "#123456", TagType.GENRE)
+        withOpenDatabase(path) { db ->
+            db.tagDao().upsertTag(removed)
+            db.tagDao().deleteTag(removed)
+        }
+        withOpenDatabase(path) { db ->
+            TagsController.clear()
+            try {
+                createStandaloneTag(db.tagDao(), "New", "#ffffff", TagType.GENRE)
+            } finally {
+                TagsController.clear()
+            }
+            assertEquals(9, db.tagDao().getAllTags().single().id)
+        }
+    }
+
+    @Test
+    fun standaloneTagDoesNotCollideWithExistingTagBeforeCacheLoads() = withDatabaseFile { path ->
+        val existing = TagEntity(1, "Existing", "#123456", TagType.GENRE)
+        withOpenDatabase(path) { db ->
+            db.tagDao().upsertTag(existing)
+            TagsController.clear()
+            try {
+                createStandaloneTag(db.tagDao(), "New", "#ffffff", TagType.GENRE)
+            } finally {
+                TagsController.clear()
+            }
+        }
+        withOpenDatabase(path) { db ->
+            assertEquals(setOf("Existing", "New"), db.tagDao().getAllTags().map { it.name }.toSet())
+            assertEquals(existing, db.tagDao().getTagById(1))
+        }
+    }
+
+    @Test
+    fun standaloneTagSurvivesReopenWithoutAnEntry() = withDatabaseFile { path ->
+        val name = "Standalone fixture"
+        val color = "#123456"
+        withOpenDatabase(path) { db ->
+            try {
+                createStandaloneTag(db.tagDao(), name, color, TagType.GENRE)
+            } finally {
+                TagsController.clear()
+            }
+        }
+        withOpenDatabase(path) { db ->
+            val tags = db.tagDao().getAllTags()
+            assertEquals(listOf(Triple(name, color, TagType.GENRE)), tags.map { Triple(it.name, it.color, it.type) })
+            assertEquals(emptyList(), db.tagDao().getEntriesWithTags())
+        }
+    }
+
     @Test
     fun restoreWriteFailureKeepsOriginalLibraryAfterReopen() = withDatabaseFile { path ->
         val originalTag = TagEntity(1, "Original tag", "#ffffff", TagType.GENRE)

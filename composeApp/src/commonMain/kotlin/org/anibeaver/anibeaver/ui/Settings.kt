@@ -81,35 +81,21 @@ fun SettingsScreen(
             }
 
             Button(onClick = {
-                if (viewModel.entryController.entries.isEmpty()) {
-                    coroutineScope.launch {
-                        val result = viewModel.importEntries()
-                        if (result.isSuccess) {
-                            showAlert("Entries imported successfully!")
-                        } else {
-                            showAlert("Failed to import entries.\n\n${result.exceptionOrNull()?.message ?: "Unknown error"}")
+                showConfirmation(
+                    message = "Import will replace all entries and may overwrite tags with matching IDs. Continue?",
+                    acceptText = "Choose Backup",
+                    cancelText = "Cancel",
+                    onAccept = {
+                        coroutineScope.launch {
+                            val result = viewModel.importEntries()
+                            if (result.isSuccess) {
+                                showAlert("Entries imported successfully!")
+                            } else {
+                                showAlert("Failed to import entries.\n\n${result.exceptionOrNull()?.message ?: "Unknown error"}")
+                            }
                         }
                     }
-                } else {
-                    showConfirmation(
-                        message = "This will delete ALL entries and import new ones. Continue?",
-                        onAccept = {
-                            showConfirmation(
-                                message = "Final warning! All entries will be deleted. Continue?",
-                                onAccept = {
-                                    coroutineScope.launch {
-                                        val result = viewModel.importEntries()
-                                        if (result.isSuccess) {
-                                            showAlert("Entries imported!")
-                                        } else {
-                                            showAlert("Failed to import.\n\n${result.exceptionOrNull()?.message ?: "Unknown error"}")
-                                        }
-                                    }
-                                }
-                            )
-                        }
-                    )
-                }
+                )
             }) {
                 Text("Import Entries")
             }

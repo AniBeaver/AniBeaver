@@ -15,6 +15,7 @@ import org.anibeaver.anibeaver.core.datastructures.FilterData
 import org.anibeaver.anibeaver.core.datastructures.Status
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.db.AppDatabase
+import org.anibeaver.anibeaver.db.createStandaloneTag
 import org.anibeaver.anibeaver.db.daos.TagDao
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
 import org.anibeaver.anibeaver.db.entities.EntryTagEntity
@@ -22,6 +23,7 @@ import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.db.entities.TagEntity
 import org.anibeaver.anibeaver.db.getRoomDatabase
 import org.anibeaver.anibeaver.db.restoreLibrary
+import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.modals.defaultFilterData
 import org.koin.core.component.KoinComponent
 import org.koin.core.component.inject
@@ -161,6 +163,18 @@ class AnimeViewModel(
         viewModelScope.launch {
             animeDao.deleteById(entryId.toLong())
             EntriesController.deleteEntry(entryId)
+        }
+    }
+
+    fun addStandaloneTag(name: String, color: String, type: TagType) {
+        viewModelScope.launch {
+            try {
+                createStandaloneTag(tagDao, name, color, type)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showAlert("Could not save the tag. Please try again.")
+            }
         }
     }
 
