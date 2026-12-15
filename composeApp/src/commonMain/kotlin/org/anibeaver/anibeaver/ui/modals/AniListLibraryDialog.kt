@@ -18,13 +18,13 @@ import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import org.anibeaver.anibeaver.core.datastructures.Status
 import org.anibeaver.anibeaver.core.sync.*
 import org.anibeaver.anibeaver.db.AniListPullSelection
 import org.anibeaver.anibeaver.ui.AnimeViewModel
 
 @Composable
 internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) {
-    val scope = rememberCoroutineScope()
     val http = remember {
         HttpClient(CIO) {
             followRedirects = false
@@ -33,11 +33,23 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) 
     }
     DisposableEffect(http) { onDispose { http.close() } }
     val client = remember(http) { AniListWatchlistClient(http) }
+    AniListLibraryDialog(model, client, onDismiss)
+}
+
+@Composable
+internal fun AniListLibraryDialog(model: AnimeViewModel, client: AniListWatchlistClient, onDismiss: () -> Unit) {
+    val scope = rememberCoroutineScope()
     var credential by remember { mutableStateOf("") }
     var ready by remember { mutableStateOf<LibraryPreview?>(null) }
-    var pending by remember { mutableStateOf<Publication?>(null) }
+    var pending by remember { mutableStateOf<PendingPublication?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf("") }
+
+    suspend fun inspect(snapshot: AniListWatchlistSnapshot): LibraryPreview = model.withLibraryWrite {
+        val rows = inspectAniListRows(snapshot)
+        LibraryPreview(snapshot, model.previewAniListAnime(rows.importRows), model.previewLinkedAniListSeasons(snapshot),
+            planPublications(model.localAniListAnime(), snapshot))
+    }
 
     fun runAction(action: suspend () -> Unit) {
         if (busy) return
@@ -51,13 +63,13 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) 
             } catch (e: AniListWatchlistException) {
                 ready = null
                 message = when (e.reason) {
-                    AniListWatchlistFailure.UNCONFIRMED -> "AniList may have received the change. Pull again before retrying."
+                    AniListWatchlistFailure.UNCONFIRMED -> "AniList may have received the change. Load a new preview before retrying."
                     AniListWatchlistFailure.ACCOUNT_CHANGED, AniListWatchlistFailure.REMOTE_CHANGED ->
-                        "Your account or list changed. Pull again before publishing."
+                        "Your account or list changed. Load a new preview before publishing."
                     else -> "Could not read the AniList library. Check your connection and access token."
                 }
             } catch (_: Exception) {
-                message = "The operation could not be completed. Pull again to refresh the preview."
+                message = "The operation could not be completed. Load a new preview."
                 ready = null
             } finally {
                 busy = false
@@ -70,7 +82,7 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) 
         title = { Text("AniList library") },
         text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Loading a preview does not change either library. Pull, import, and publish are separate actions.")
+                Text("Loading a preview does not change either library. Apply selected fields locally or explicitly publish them to AniList.")
                 Text("Use an access token from an AniList application you are authorized to use. It stays in memory until this dialog closes.")
                 OutlinedTextField(
                     value = credential, onValueChange = { credential = it; ready = null; pending = null },
@@ -80,19 +92,16 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) 
                 Button(enabled = credential.isNotBlank() && !busy, onClick = {
                     runAction {
                         ready = null
-                        val snapshot = client.readAnimeList(credential.trim())
-                        val rows = inspectAniListRows(snapshot)
-                        val local = model.localAniListAnime()
-                        ready = LibraryPreview(snapshot, model.previewAniListAnime(rows.importRows),
-                            model.previewLinkedAniListSeasons(snapshot), planPublications(local, snapshot), rows.ambiguousMediaIds)
+                        ready = inspect(client.readAnimeList(credential.trim()))
                     }
                 }) { Text("Load AniList preview") }
                 if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                if (message.isNotEmpty()) Text(message)
+                ready?.let { Text("AniList account: ${it.snapshot.account.name}", style = MaterialTheme.typography.titleSmall) }
                 ready?.let { preview ->
-                    Text("AniList account: ${preview.snapshot.account.name}", style = MaterialTheme.typography.titleSmall)
                     HorizontalDivider()
-                    AniListPullReview(preview.pull, busy) { selections ->
+                    AniListSeasonReview(preview.pull, preview.publications, busy,
+                        onPublish = { label, proposal -> pending = PendingPublication(label, proposal) },
+                    ) { selections ->
                         runAction {
                             val result = model.pullLinkedAniListSeasons(selections)
                             val applied = "Updated ${result.updatedFields} season fields locally. Nothing was sent to AniList."
@@ -100,58 +109,52 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) 
                                 ready = null
                                 message = "$applied Skipped ${result.staleFields} fields because local seasons or links changed. Load a new preview."
                             } else {
-                                ready = preview.copy(pull = model.previewLinkedAniListSeasons(preview.snapshot),
-                                    publications = planPublications(model.localAniListAnime(), preview.snapshot), pullMessage = applied)
+                                ready = inspect(preview.snapshot)
+                                message = applied
                             }
                         }
                     }
-                    if (preview.pullMessage.isNotEmpty()) Text(preview.pullMessage)
                     HorizontalDivider()
                     Text("Import new anime", style = MaterialTheme.typography.titleSmall)
                     Text("${preview.snapshot.entries.size} list rows · ${preview.missing.size} new local entries")
-                    if (preview.ambiguousMediaIds.isNotEmpty()) {
-                        Text("Skipped duplicate AniList IDs: ${preview.ambiguousMediaIds.joinToString()}")
-                    }
                     preview.missing.take(8).forEach { Text(it.title) }
                     if (preview.missing.size > 8) Text("…and ${preview.missing.size - 8} more")
                     if (preview.missing.isNotEmpty()) {
                         Button(enabled = !busy, onClick = {
                             runAction {
                                 val count = model.importAniListAnime(preview.missing)
-                                ready = preview.copy(missing = emptyList())
+                                ready = inspect(preview.snapshot)
                                 message = "Added $count entries. Existing entries were not changed."
                             }
                         }) { Text("Import ${preview.missing.size} new entries") }
                     }
-                    HorizontalDivider()
-                    Text("Publish local changes to AniList", style = MaterialTheme.typography.titleSmall)
-                    if (preview.publications.isEmpty()) Text("No linked seasons with publishable changes.")
-                    preview.publications.forEach { proposal ->
-                        val field = if (proposal.remote == null) "Add" else if (proposal.progress != null) "Progress" else "Status"
-                        val label = if (proposal.conflict) "Resolve $field conflict" else field
-                        TextButton(enabled = !busy, onClick = { pending = proposal }) { Text("$label · ${proposal.part.label}") }
-                    }
                 }
             }
         },
-        confirmButton = { TextButton(enabled = !busy, onClick = onDismiss) { Text("Close") } },
+        confirmButton = {
+            Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+                if (message.isNotEmpty()) Text(message, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall)
+                TextButton(enabled = !busy, onClick = onDismiss) { Text("Close") }
+            }
+        },
     )
-    val proposal = pending
+    val publication = pending
     val preview = ready
-    if (proposal != null && preview != null) {
+    if (publication != null && preview != null) {
+        val proposal = publication.proposal
         AlertDialog(
             onDismissRequest = { pending = null },
             title = { Text("Publish to ${preview.snapshot.account.name}?") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(proposal.part.label)
-                    if (proposal.conflict) Text("The two values differ. Keep AniList unless you explicitly choose to publish the local value.")
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(publication.label)
+                    if (proposal.conflict) Text("Publishing replaces this field on AniList. Cancel to leave both libraries unchanged.")
                     proposal.progress?.let { Text("Progress: ${proposal.remote?.progress ?: "unset"} → $it") }
-                    proposal.status?.let { Text("Status: ${proposal.remote?.status ?: "unset"} → $it") }
+                    proposal.status?.let { Text("Status: ${aniListStatusLabel(proposal.remote?.status) ?: "unset"} → ${aniListStatusLabel(it)}") }
                     if (proposal.remote == null) Text("This will add a normal anime entry to the AniList list.")
                 }
             },
-            dismissButton = { TextButton(onClick = { pending = null }) { Text(if (proposal.conflict) "Keep AniList" else "Cancel") } },
+            dismissButton = { TextButton(onClick = { pending = null }) { Text("Cancel") } },
             confirmButton = { Button(onClick = {
                 pending = null
                 runAction {
@@ -159,13 +162,12 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) 
                     val current = model.localAniListAnime().filter { it.key == key }.singleOrNull()
                     if (current != proposal.part) {
                         ready = null
-                        message = "The local season changed. Pull again before publishing."
+                        message = "The local season changed. Load a new preview before publishing."
                     } else {
                         val verified = client.publish(credential.trim(), preview.snapshot.account.id, key.id, proposal.remote?.state,
                             progress = proposal.progress, status = proposal.status)
                         val snapshot = preview.snapshot.copy(entries = preview.snapshot.entries.filterNot { it.mediaId == key.id } + verified)
-                        ready = preview.copy(snapshot = snapshot, publications = planPublications(model.localAniListAnime(), snapshot),
-                            pull = model.previewLinkedAniListSeasons(snapshot), pullMessage = "")
+                        ready = inspect(snapshot)
                         message = "Published and verified on AniList."
                     }
                 }
@@ -179,54 +181,142 @@ private data class LibraryPreview(
     val missing: List<AniListImportRow>,
     val pull: AniListPullPlan,
     val publications: List<Publication>,
-    val ambiguousMediaIds: List<Int>,
-    val pullMessage: String = "",
 )
 
+private data class PendingPublication(val label: String, val proposal: Publication)
+
 @Composable
-internal fun AniListPullReview(plan: AniListPullPlan, busy: Boolean, onApply: (List<AniListPullSelection>) -> Unit) {
-    Text("Pull into linked seasons", style = MaterialTheme.typography.titleSmall)
+internal fun AniListSeasonReview(
+    plan: AniListPullPlan,
+    publications: List<Publication>,
+    busy: Boolean,
+    onPublish: (String, Publication) -> Unit,
+    onApply: (List<AniListPullSelection>) -> Unit,
+) {
+    Text("Linked season review", style = MaterialTheme.typography.titleSmall)
     if (plan.duplicateLocalIds.isNotEmpty()) {
         Text("Skipped duplicate local links: ${plan.duplicateLocalIds.sorted().joinToString()}")
     }
     if (plan.duplicateRemoteIds.isNotEmpty()) {
         Text("Skipped duplicate AniList rows: ${plan.duplicateRemoteIds.sorted().joinToString()}")
     }
-    Text("Unset AniList values and unsupported statuses such as Repeating are not applied.")
-    if (plan.changes.isEmpty()) {
-        Text("No linked season changes to apply.")
+    val seasons = remember(plan, publications) { seasonReviews(plan, publications) }
+    if (seasons.isEmpty()) {
+        Text("No reviewable linked-season changes.")
         return
     }
-    Text("Local values stay unchanged unless you select a field and apply. Only season progress and status can change.")
-    val choices = remember(plan) { mutableStateMapOf<Long, AniListPullSelection>() }
-    for (proposal in plan.changes) {
-        val season = proposal.season
-        val selection = choices[season.id] ?: AniListPullSelection(proposal)
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Text("${season.label} (AniList #${season.mediaId})", style = MaterialTheme.typography.labelLarge)
-            proposal.progress?.let { field ->
-                PullFieldChoice(season.label, "Progress", field, selection.takeProgress, !busy) {
-                    choices[season.id] = (choices[season.id] ?: AniListPullSelection(proposal)).copy(takeProgress = it)
+    val fields = seasons.flatMap { it.fields }
+    val additions = seasons.count { it.add != null }
+    val conflicts = fields.count { it.conflict }
+    Text("${fields.count { it.pull && !it.conflict }} incoming · ${fields.count { it.publish != null && !it.conflict }} outgoing · $conflicts ${if (conflicts == 1) "conflict" else "conflicts"}" +
+        if (additions > 0) " · $additions to add on AniList" else "")
+    Text("Unselected fields stay unchanged. Select values to apply locally, or confirm a publish to update AniList. Unset values and unsupported AniList statuses are not copied locally.")
+    val choices = remember(plan, publications) { mutableStateMapOf<Long, AniListPullSelection>() }
+    for (season in seasons) {
+        OutlinedCard(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text("${season.label} (AniList #${season.mediaId})", style = MaterialTheme.typography.labelLarge)
+                for (field in season.fields) {
+                    val comparison = field.comparison
+                    val pull = season.pull
+                    if (field.pull && pull != null) {
+                        val selection = choices[pull.season.id] ?: AniListPullSelection(pull)
+                        PullFieldChoice(season.label, comparison, if (field.progress) selection.takeProgress else selection.takeStatus, !busy) { checked ->
+                            val current = choices[pull.season.id] ?: AniListPullSelection(pull)
+                            choices[pull.season.id] = if (field.progress) current.copy(takeProgress = checked) else current.copy(takeStatus = checked)
+                        }
+                    } else {
+                        Text(comparison)
+                    }
+                    field.publish?.let { proposal ->
+                        PublishReviewButton(season.label, if (field.progress) "Publish local progress" else "Publish local status", !busy) {
+                            onPublish(season.label, proposal)
+                        }
+                    }
                 }
-            }
-            proposal.status?.let { field ->
-                PullFieldChoice(season.label, "Status", field, selection.takeStatus, !busy) {
-                    choices[season.id] = (choices[season.id] ?: AniListPullSelection(proposal)).copy(takeStatus = it)
+                season.add?.let { proposal ->
+                    Text("Not on your AniList yet.")
+                    proposal.progress?.let { Text("Progress: Local $it") }
+                    Text("Status: Local ${aniListStatusLabel(proposal.status)}")
+                    PublishReviewButton(season.label, "Add to AniList", !busy) { onPublish(season.label, proposal) }
                 }
             }
         }
     }
-    Button(enabled = !busy && choices.values.any { it.takeProgress || it.takeStatus }, onClick = {
-        val selections = plan.changes.mapNotNull { choices[it.season.id] }.filter { it.takeProgress || it.takeStatus }
-        choices.clear()
-        onApply(selections)
-    }) { Text("Apply selected locally") }
+    if (plan.changes.isNotEmpty()) {
+        Button(enabled = !busy && choices.values.any { it.takeProgress || it.takeStatus }, onClick = {
+            val selections = plan.changes.mapNotNull { choices[it.season.id] }.filter { it.takeProgress || it.takeStatus }
+            choices.clear()
+            onApply(selections)
+        }) { Text("Apply selected locally") }
+    }
+}
+
+private data class SeasonReview(
+    val mediaId: Int,
+    val label: String,
+    val pull: AniListSeasonPull?,
+    val fields: List<ReviewField>,
+    val add: Publication?,
+)
+
+private data class ReviewField(
+    val progress: Boolean,
+    val local: String?,
+    val remote: String?,
+    val pull: Boolean,
+    val publish: Publication?,
+    val conflict: Boolean,
+) {
+    val comparison: String get() {
+        val direction = if (conflict) "conflict" else if (pull) "incoming" else "outgoing"
+        return "${if (progress) "Progress" else "Status"} $direction: Local ${local ?: "unset"} · AniList ${remote ?: "unset"}"
+    }
+}
+
+private fun seasonReviews(plan: AniListPullPlan, publications: List<Publication>): List<SeasonReview> {
+    val pulls = plan.changes.associateBy { checkNotNull(it.season.mediaId) }
+    val outgoing = publications.groupBy { checkNotNull(it.part.key).id }
+    return (pulls.keys + outgoing.keys).map { mediaId ->
+        val pull = pulls[mediaId]
+        val proposals = outgoing[mediaId].orEmpty()
+        val progress = proposals.firstOrNull { it.remote != null && it.progress != null }
+        val status = proposals.firstOrNull { it.remote != null && it.status != null }
+        val fields = buildList {
+            val incomingProgress = pull?.progress
+            if (incomingProgress != null || progress != null) {
+                add(ReviewField(true, (incomingProgress?.local ?: progress?.progress)?.toString(),
+                    (incomingProgress?.aniList ?: progress?.remote?.progress)?.toString(),
+                    incomingProgress != null, progress, incomingProgress?.conflict == true || progress?.conflict == true))
+            }
+            val incomingStatus = pull?.status
+            if (incomingStatus != null || status != null) {
+                add(ReviewField(false, incomingStatus?.local?.toString() ?: aniListStatusLabel(status?.status),
+                    incomingStatus?.aniList?.toString() ?: aniListStatusLabel(status?.remote?.status),
+                    incomingStatus != null, status, incomingStatus?.conflict == true || status?.conflict == true))
+            }
+        }
+        val label = pull?.season?.label ?: proposals.first().part.label.trimEnd().removeSuffix("·").trimEnd()
+        SeasonReview(mediaId, label, pull, fields, proposals.firstOrNull { it.remote == null })
+    }
+}
+
+private fun aniListStatusLabel(status: String?): String? = when (status) {
+    "CURRENT" -> Status.Watching.toString()
+    "COMPLETED" -> Status.Completed.toString()
+    "PAUSED" -> Status.Paused.toString()
+    "DROPPED" -> Status.Dropped.toString()
+    "PLANNING" -> Status.Planning.toString()
+    else -> status
 }
 
 @Composable
-private fun PullFieldChoice(season: String, name: String, field: AniListPullField<*>, checked: Boolean, enabled: Boolean,
-                            onCheckedChange: (Boolean) -> Unit) {
-    val comparison = "$name${if (field.conflict) " conflict" else ""}: Local ${field.local ?: "unset"} · AniList ${field.aniList}"
+private fun PublishReviewButton(season: String, action: String, enabled: Boolean, onClick: () -> Unit) {
+    TextButton(onClick, Modifier.semantics { contentDescription = "$season — $action" }, enabled = enabled) { Text(action) }
+}
+
+@Composable
+private fun PullFieldChoice(season: String, comparison: String, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
     Row(
         Modifier.fillMaxWidth().heightIn(min = 48.dp)
             .toggleable(checked, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange)
@@ -235,6 +325,9 @@ private fun PullFieldChoice(season: String, name: String, field: AniListPullFiel
         horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Checkbox(checked, onCheckedChange = null, enabled = enabled)
-        Text(comparison)
+        Column {
+            Text(comparison)
+            Text("Take AniList locally", style = MaterialTheme.typography.bodySmall)
+        }
     }
 }

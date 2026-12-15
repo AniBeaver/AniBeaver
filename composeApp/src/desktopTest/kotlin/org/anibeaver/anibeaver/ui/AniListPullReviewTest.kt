@@ -18,7 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import org.anibeaver.anibeaver.core.datastructures.Status
 import org.anibeaver.anibeaver.core.sync.*
 import org.anibeaver.anibeaver.db.AniListPullSelection
-import org.anibeaver.anibeaver.ui.modals.AniListPullReview
+import org.anibeaver.anibeaver.ui.modals.AniListSeasonReview
 import org.anibeaver.anibeaver.ui.theme.AniBeaverTheme
 import org.jetbrains.skia.Surface
 import kotlin.test.*
@@ -56,10 +56,13 @@ class AniListPullReviewTest {
         try {
             scene.setContent { AniBeaverTheme(darkTheme = true) {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
-                    AniListPullReview(plan, busy = false) { applied = it }
+                    AniListSeasonReview(plan, emptyList(), busy = false, onPublish = { _, _ -> error("Unexpected publish") }) { applied = it }
                 }
             } }
             render()
+            assertTrue(nodes().any { node -> node.config.getOrNull(SemanticsProperties.Text).orEmpty().any {
+                it.text == "Linked season review"
+            } }, "Expected one linked season review instead of a separate pull section")
             assertEquals(ToggleableState.Off, find(progressLabel).config[SemanticsProperties.ToggleableState])
             assertEquals(ToggleableState.Off, find(statusLabel).config[SemanticsProperties.ToggleableState])
             assertTrue(find("Apply selected locally").config.contains(SemanticsProperties.Disabled))
@@ -74,8 +77,8 @@ class AniListPullReviewTest {
             assertEquals(ToggleableState.On, find(statusLabel).config[SemanticsProperties.ToggleableState])
             assertNull(applied)
             val scroll = nodes().first { it.config.contains(SemanticsActions.ScrollBy) }
-            assertTrue(scroll.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 200f))
-            render()
+            assertTrue(scroll.config[SemanticsActions.ScrollBy].action!!.invoke(0f, 1000f))
+            repeat(5) { render() }
             val button = find("Apply selected locally")
             assertTrue(button.boundsInRoot.height > 0)
             assertTrue(button.config[SemanticsActions.OnClick].action!!.invoke())
