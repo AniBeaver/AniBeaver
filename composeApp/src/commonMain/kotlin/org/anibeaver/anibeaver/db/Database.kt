@@ -1,6 +1,8 @@
 package org.anibeaver.anibeaver.db
 
 import androidx.room.*
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.execSQL
 import androidx.sqlite.driver.bundled.BundledSQLiteDriver
 import kotlinx.coroutines.Dispatchers
 import org.anibeaver.anibeaver.core.datastructures.TagType
@@ -55,7 +57,12 @@ expect object AppDatabaseConstructor : RoomDatabaseConstructor<AppDatabase> {
 }
 
 val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
-    override fun migrate(connection: androidx.sqlite.SQLiteConnection) {
+    override fun migrate(connection: SQLiteConnection) {
+        // Replacing the parent table can cascade-delete its children on this connection.
+        connection.execSQL("CREATE TEMP TABLE legacy_tag_links AS SELECT entryId, tagId FROM EntryTagEntity")
+        connection.execSQL("CREATE TEMP TABLE legacy_references AS SELECT id, entryId, note, anilistId, name, orderIndex, isPriority FROM ReferenceEntity")
+        connection.execSQL("CREATE TEMP TABLE legacy_entry_sequence AS SELECT seq FROM sqlite_sequence WHERE name = 'AnimeEntryEntity'")
+        val oldGenreIds = readLegacyGenreIds(connection)
         // Step 1: Update all CUSTOM tags to GENRE in TagEntity
         connection.prepare("UPDATE TagEntity SET type = ? WHERE type = ?").use { statement ->
             statement.bindText(1, "GENRE")
@@ -89,10 +96,10 @@ val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
         """.trimIndent()
         ).use { it.step() }
 
-        // Step 3: Copy data, merging customTagIds into genreTagIds
+        // Merge valid custom tag memberships after rebuilding the entry table.
         connection.prepare(
             """
-            INSERT INTO AnimeEntryEntity_new 
+            INSERT INTO AnimeEntryEntity_new
             SELECT id, animeName, releaseYear, description, rating, status, releasingEvery,
                    coverArtSource, coverArtLocalPath, bannerArtSource, bannerArtLocalPath,
                    studioTagIds, authorTagIds, genreTagIds,
@@ -106,6 +113,52 @@ val MIGRATION_7_8 = object : androidx.room.migration.Migration(7, 8) {
 
         // Step 5: Rename new table
         connection.prepare("ALTER TABLE AnimeEntryEntity_new RENAME TO AnimeEntryEntity").use { it.step() }
+
+        connection.execSQL("INSERT OR IGNORE INTO EntryTagEntity (entryId, tagId) SELECT entryId, tagId FROM legacy_tag_links")
+        connection.execSQL("INSERT OR IGNORE INTO ReferenceEntity (id, entryId, note, anilistId, name, orderIndex, isPriority) SELECT id, entryId, note, anilistId, name, orderIndex, isPriority FROM legacy_references")
+        connection.execSQL("INSERT INTO sqlite_sequence (name, seq) SELECT 'AnimeEntryEntity', seq FROM legacy_entry_sequence WHERE NOT EXISTS (SELECT 1 FROM sqlite_sequence WHERE name = 'AnimeEntryEntity')")
+        connection.execSQL("UPDATE sqlite_sequence SET seq = MAX(seq, COALESCE((SELECT seq FROM legacy_entry_sequence), 0)) WHERE name = 'AnimeEntryEntity'")
+        restoreLegacyGenreIds(connection, oldGenreIds)
+        connection.execSQL("DROP TABLE legacy_tag_links")
+        connection.execSQL("DROP TABLE legacy_references")
+        connection.execSQL("DROP TABLE legacy_entry_sequence")
+    }
+}
+
+private data class LegacyGenreIds(val entryId: Long, val genres: List<Int>, val custom: List<Int>)
+
+private fun readLegacyGenreIds(connection: SQLiteConnection): List<LegacyGenreIds> {
+    val converter = DatabaseConverters()
+    return connection.prepare("SELECT id, genreTagIds, customTagIds FROM AnimeEntryEntity").use { rows ->
+        buildList {
+            while (rows.step()) {
+                add(LegacyGenreIds(rows.getLong(0), converter.toIntList(rows.getText(1)), converter.toIntList(rows.getText(2))))
+            }
+        }
+    }
+}
+
+private fun restoreLegacyGenreIds(connection: SQLiteConnection, entries: List<LegacyGenreIds>) {
+    val genres = connection.prepare("SELECT id FROM TagEntity WHERE type = 'GENRE'").use { rows ->
+        buildSet { while (rows.step()) add(rows.getLong(0).toInt()) }
+    }
+    connection.prepare("UPDATE AnimeEntryEntity SET genreTagIds = ? WHERE id = ?").use { update ->
+        connection.prepare("INSERT OR IGNORE INTO EntryTagEntity (entryId, tagId) VALUES (?, ?)").use { link ->
+            for (entry in entries) {
+                val customs = entry.custom.filter { it in genres }.distinct()
+                val merged = (entry.genres + customs).distinct()
+                update.bindText(1, merged.joinToString(","))
+                update.bindLong(2, entry.entryId)
+                update.step()
+                update.reset()
+                for (id in customs) {
+                    link.bindLong(1, entry.entryId)
+                    link.bindLong(2, id.toLong())
+                    link.step()
+                    link.reset()
+                }
+            }
+        }
     }
 }
 
