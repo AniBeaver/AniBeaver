@@ -23,6 +23,12 @@ import org.anibeaver.anibeaver.core.datastructures.Status
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.core.datastructures.withTagMembership
 import org.anibeaver.anibeaver.db.AppDatabase
+import org.anibeaver.anibeaver.db.appendAniListAnime
+import org.anibeaver.anibeaver.db.previewAniListImport
+import org.anibeaver.anibeaver.core.sync.AniListImportRow
+import org.anibeaver.anibeaver.core.sync.LocalPart
+import org.anibeaver.anibeaver.core.sync.MediaKind
+import org.anibeaver.anibeaver.core.sync.MediaKey
 import org.anibeaver.anibeaver.db.createStandaloneTag
 import org.anibeaver.anibeaver.db.daos.TagDao
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
@@ -279,8 +285,34 @@ class AnimeViewModel(
         }
     }
 
-    private suspend fun reloadTagsAndEntries() {
-        TagsController.clear()
+    internal suspend fun previewAniListAnime(rows: List<AniListImportRow>) = database.previewAniListImport(rows)
+
+    internal suspend fun importAniListAnime(rows: List<AniListImportRow>): Int = artworkRestoreLock.withLock {
+        val added = database.appendAniListAnime(rows)
+        if (added > 0) reloadTagsAndEntries(refreshTags = false)
+        added
+    }
+
+    internal suspend fun localAniListAnime(): List<LocalPart> {
+        val (entries, references) = database.readLibrarySnapshot()
+        return entries.filter { it.type == 0 }.flatMap { entry ->
+            references[entry.id].orEmpty().mapNotNull { ref ->
+                val id = ref.anilistId.toIntOrNull()?.takeIf { it > 0 } ?: return@mapNotNull null
+                val status = when (ref.status?.let(Status::fromId)) {
+                    Status.Watching -> "CURRENT"
+                    Status.Completed -> "COMPLETED"
+                    Status.Paused -> "PAUSED"
+                    Status.Dropped -> "DROPPED"
+                    Status.Planning -> "PLANNING"
+                    null -> null
+                }
+                LocalPart("${entry.animeName} · ${ref.note}", MediaKey(MediaKind.ANIME, id), ref.progress, status)
+            }
+        }
+    }
+
+    private suspend fun reloadTagsAndEntries(refreshTags: Boolean = true) {
+        if (refreshTags) TagsController.clear()
         val tags = tagDao.getAllTags()
         TagsController.addAllTags(tags.map { tag ->
             org.anibeaver.anibeaver.core.datastructures.Tag(

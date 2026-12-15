@@ -14,6 +14,9 @@ interface ReferenceDao {
     @Query("SELECT * FROM ReferenceEntity WHERE entryId = :entryId ORDER BY orderIndex ASC")
     suspend fun getByEntryId(entryId: Int): List<ReferenceEntity>
 
+    @Query("SELECT r.anilistId FROM ReferenceEntity r JOIN AnimeEntryEntity a ON a.id = r.entryId WHERE a.type = :type")
+    suspend fun getAniListIdsForType(type: Int): List<String>
+
     @Query("DELETE FROM ReferenceEntity WHERE entryId = :entryId")
     suspend fun deleteByEntryId(entryId: Int)
 }

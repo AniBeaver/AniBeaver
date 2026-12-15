@@ -13,6 +13,7 @@ import org.anibeaver.anibeaver.ui.components.basic.IntPicker
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.showConfirmation
 import org.anibeaver.anibeaver.ui.modals.WatchlistPreviewDialog
+import org.anibeaver.anibeaver.ui.modals.AniListLibraryDialog
 import org.anibeaver.anibeaver.ui.theme.Typography
 
 @Composable
@@ -22,7 +23,9 @@ fun SettingsScreen(
     val coroutineScope = rememberCoroutineScope()
     val currentSettings = SettingsController.settings
     var showWatchlistPreview by remember { mutableStateOf(false) }
+    var showAniListLibrary by remember { mutableStateOf(false) }
     if (showWatchlistPreview) WatchlistPreviewDialog { showWatchlistPreview = false }
+    if (showAniListLibrary) AniListLibraryDialog(viewModel) { showAniListLibrary = false }
 
     var backupInterval by remember { mutableStateOf(currentSettings.backupIntervalMinutes) }
     var maxBackups by remember { mutableStateOf(currentSettings.maxBackupsToKeep) }
@@ -55,7 +58,12 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Settings", style = Typography.headlineLarge)
-        TextButton(onClick = { showWatchlistPreview = true }) { Text("Try AniList sync preview") }
+        SettingsActions {
+            if (System.getenv("ANIBEAVER_ENABLE_ANILIST_SYNC") == "1") {
+                OutlinedButton(onClick = { showAniListLibrary = true }) { Text("AniList library") }
+            }
+            TextButton(onClick = { showWatchlistPreview = true }) { Text("Try AniList sync preview") }
+        }
 
         SettingsSection("Library") {
             SettingsActions {
