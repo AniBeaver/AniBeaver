@@ -29,7 +29,7 @@ With an authorized AniList client, launch with `ANIBEAVER_ENABLE_ANILIST_SYNC=1`
 
 ## Download a development build
 
-Open [Desktop CI](https://github.com/AniBeaver/AniBeaver/actions/workflows/desktop.yml), select the run for the commit you want, and download the artifact for Linux x86-64, macOS Intel (x86-64), macOS Apple Silicon (arm64), or Windows x86-64. Extract the GitHub ZIP and then the `.tar.gz` inside. Launch the app from its extracted folder; keep the bundled runtime alongside it. These are unsigned development bundles, not installers, and GitHub keeps them for 14 days.
+Open [Desktop CI](https://github.com/AniBeaver/AniBeaver/actions/workflows/desktop.yml), select the run for the commit you want, and download the artifact for Linux x86-64, macOS Intel (x86-64), macOS Apple Silicon (arm64), or Windows x86-64. Extract the GitHub ZIP. On Linux or macOS, extract the `.tar.gz` and keep the bundled runtime with the app. On Windows, choose either the `.msi` or `.exe` installer. These are unsigned development builds, and GitHub keeps them for 14 days.
 
 ## Linux desktop scaling
 

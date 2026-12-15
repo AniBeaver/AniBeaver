@@ -42,11 +42,22 @@ jobs:
           # Reuse dependencies and the wrapper per OS/architecture; cold runners can hit Maven Central limits.
           cache: gradle
 
-      # Build the native application image on each runner; this is not an installer or launch test.
-      - name: Test and package desktop (Linux/macOS)
+      # The configured Gradle target emits app images on Linux/macOS, and MSI/EXE on Windows.
+      - name: Test and build a native app image (Linux/macOS)
         if: runner.os != 'Windows'
         shell: bash
-        run: ./gradlew --no-daemon :composeApp:desktopTest :composeApp:packageDistributionForCurrentOS
+        run: |
+          build=(./gradlew --no-daemon --console=plain :composeApp:desktopTest :composeApp:packageDistributionForCurrentOS)
+          log="$RUNNER_TEMP/desktop-build.log"
+          if "${build[@]}" 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          if ! grep -Fq 'Received status code 429 from server' "$log"; then
+            exit 1
+          fi
+          echo 'Dependency repository rate limited the build; retrying once after a cooldown.'
+          sleep 90
+          "${build[@]}"
 
       - name: Test and package desktop (Windows)
         if: runner.os == 'Windows'
@@ -54,6 +65,7 @@ jobs:
         run: gradlew.bat --no-daemon :composeApp:desktopTest :composeApp:packageDistributionForCurrentOS
 
       - name: Archive the runnable bundle
+        if: runner.os != 'Windows'
         shell: pwsh
         env:
           ARTIFACT_TARGET: ${{ matrix.artifact }}
@@ -68,7 +80,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not archive the application bundle' }
 
       - name: Upload the runnable bundle
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: runner.os != 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: AniBeaver-${{ matrix.artifact }}-${{ github.sha }}
           path: desktop-artifacts/AniBeaver-${{ matrix.artifact }}.tar.gz
@@ -76,9 +89,33 @@ jobs:
           compression-level: 0
           retention-days: 14
 
+      - name: Check Windows installer outputs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($extension in @('msi', 'exe')) {
+            $directory = "composeApp/build/compose/binaries/main/$extension"
+            $files = @(Get-ChildItem -LiteralPath $directory -Filter "*.$extension" -File)
+            if ($files.Count -ne 1 -or $files[0].Length -eq 0) {
+              throw "Expected one nonempty .$extension installer in $directory"
+            }
+          }
+
+      - name: Upload Windows installers
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AniBeaver-${{ matrix.artifact }}-${{ github.sha }}
+          path: |
+            composeApp/build/compose/binaries/main/exe/*.exe
+            composeApp/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
       - name: Upload failed desktop test reports
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: desktop-test-report-${{ matrix.artifact }}-${{ github.sha }}
           path: composeApp/build/reports/tests/desktopTest/
