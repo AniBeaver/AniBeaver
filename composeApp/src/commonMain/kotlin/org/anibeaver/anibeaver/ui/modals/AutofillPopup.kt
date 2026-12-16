@@ -15,9 +15,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.anibeaver.anibeaver.core.AutofillController
 import org.anibeaver.anibeaver.core.ParsedAutofillData
-import org.anibeaver.anibeaver.core.datastructures.AutofillResultSelection
-import org.anibeaver.anibeaver.core.datastructures.Reference
-import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
+import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.ui.components.showConfirmation
 
 private fun ParsedAutofillData.titleOptions(preferredTitle: String?) =
@@ -33,6 +31,7 @@ internal fun AutofillPopup(
     forManga: Boolean,
     preselectFields: Boolean = false,
     preferredTitle: String? = null,
+    entryProgress: Int = 0,
 ) {
     val ids = references.map { it.alId }.filter(AutofillController::idIsValid).distinct()
     val priority = references.firstOrNull { it.isPriority && it.alId in ids }?.alId
@@ -54,23 +53,34 @@ internal fun AutofillPopup(
     var nameChecked by remember { mutableStateOf(preselectFields) }
     var yearChecked by remember { mutableStateOf(preselectFields) }
 
-    // A new marker also invalidates a request if links change away and back.
-    val sourceMarker = remember(ids, priorityIndex, invalidLink, forManga, preferredTitle) { Any() }
+    // Include every linked row (not just deduplicated media IDs). Replacing a part or
+    // adding a duplicate can invalidate a choice without changing the provider queries.
+    val links = references.filter { it.alId.isNotBlank() }.map { it.partLink }
+    val sourceMarker = remember(links, priorityIndex, forManga, preferredTitle) { Any() }
     val latestMarker by rememberUpdatedState(sourceMarker)
+    val latestReferences by rememberUpdatedState(references)
     val visible by rememberUpdatedState(show)
     var active by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { active = false } }
     var pullSerial by remember { mutableIntStateOf(0) }
-    var isPulling by remember(sourceMarker, show) { mutableStateOf(false) }
-    var pullFailed by remember(sourceMarker, show) { mutableStateOf(false) }
+    var isPulling by remember(sourceMarker) { mutableStateOf(false) }
+    var pullFailed by remember(sourceMarker) { mutableStateOf(false) }
+    var selectedPartTotals by remember(sourceMarker) { mutableStateOf(emptySet<LinkedPartTotal>()) }
     var previewMarker by remember { mutableStateOf<Any?>(null) }
     val preview = autofillData.takeIf { previewMarker === sourceMarker }
-    val totalEpisodes = preview?.eps_total ?: 0
-
     if (!show) return
+
+    val totalEpisodes = preview?.eps_total ?: 0
+    val canApplyEntryTotal = totalEpisodes > 0 && totalEpisodes >= entryProgress
+    val uniqueLinks = references.uniquePartLinks()
+    val partOptions = preview?.partOptions(references, uniqueLinks).orEmpty()
 
     fun close() {
         ++pullSerial
+        if (isPulling || pullFailed) previewMarker = null
+        isPulling = false
+        pullFailed = false
+        selectedPartTotals = emptySet()
         onDismiss()
     }
 
@@ -85,6 +95,8 @@ internal fun AutofillPopup(
                 val firstLookup = autofillData == null
                 autofillData = data
                 previewMarker = sourceMarker
+                // A changed (or no longer known) count needs fresh, explicit opt-in.
+                selectedPartTotals = selectedPartTotals.intersect(data.partOptions(latestReferences).values.toSet())
                 val titles = data.titleOptions(preferredTitle)
                 if (selectedName != null && selectedName !in titles) nameChecked = false
                 selectedName = selectedName?.takeIf { it in titles } ?: titles.firstOrNull()
@@ -125,19 +137,22 @@ internal fun AutofillPopup(
                     cover = preview.cover_link.takeIf { coverChecked && it.isNotBlank() },
                     banner = preview.banner_link.takeIf { bannerChecked && it.isNotBlank() },
                     airingSchedule = airingWeekday.takeIf { airingChecked },
-                    episodes = totalEpisodes.takeIf { epsChecked && it > 0 },
+                    episodes = totalEpisodes.takeIf { epsChecked && canApplyEntryTotal },
+                    partTotals = selectedPartTotals.intersect(partOptions.values.toSet()),
                 )
                 val selectedAny = selection.run {
                     name != null || year != null || studios.isNotEmpty() || author.isNotEmpty() || genres.isNotEmpty() ||
-                        cover != null || banner != null || airingSchedule != null || episodes != null
+                        cover != null || banner != null || airingSchedule != null || episodes != null || partTotals.isNotEmpty()
                 }
                 Button(
                     onClick = {
+                        if (!selectedAny || isPulling || pullFailed || sourceMarker !== latestMarker) return@Button
                         val ticket = pullSerial
                         showConfirmation(
                             message = "Apply the selected AniList fields? This can replace values in your draft.",
                             onAccept = {
                                 if (active && visible && !isPulling && !pullFailed && ticket == pullSerial && sourceMarker === latestMarker) {
+                                    selectedPartTotals = emptySet()
                                     onConfirm(selection)
                                 }
                             }
@@ -188,6 +203,13 @@ internal fun AutofillPopup(
                     }
                 }
                 if (preview != null) {
+                    LinkedCatalogRows(
+                        references, preview, forManga, uniqueLinks, partOptions, selectedPartTotals,
+                        enabled = !isPulling && !pullFailed,
+                        onChecked = { option, checked ->
+                            selectedPartTotals = if (checked) selectedPartTotals + option else selectedPartTotals - option
+                        },
+                    )
                     AutofillSelectorUI(
                         preview,
                         nameOptions.indexOf(selectedName),
@@ -213,6 +235,7 @@ internal fun AutofillPopup(
                         epsChecked = epsChecked,
                         onEpsCheckedChange = { epsChecked = it },
                         totalEpisodes = totalEpisodes,
+                        entryProgress = entryProgress,
                         nameChecked = nameChecked,
                         onNameCheckedChange = { nameChecked = it },
                         yearChecked = yearChecked,
@@ -223,6 +246,71 @@ internal fun AutofillPopup(
             }
         }
     )
+}
+
+private fun ParsedAutofillData.partOptions(
+    references: List<Reference>,
+    uniqueLinks: Set<PartLink> = references.uniquePartLinks(),
+): Map<PartLink, LinkedPartTotal> = references.mapNotNull { ref ->
+    val link = ref.partLink
+    val count = linkedMedia[link.mediaId]?.total ?: return@mapNotNull null
+    if (link !in uniqueLinks || count <= 0 || count < (ref.progress ?: 0)) return@mapNotNull null
+    link to LinkedPartTotal(link, ref.total, ref.progress, count)
+}.toMap()
+
+@Composable
+private fun LinkedCatalogRows(
+    references: List<Reference>,
+    preview: ParsedAutofillData,
+    forManga: Boolean,
+    uniqueLinks: Set<PartLink>,
+    options: Map<PartLink, LinkedPartTotal>,
+    selected: Set<LinkedPartTotal>,
+    enabled: Boolean,
+    onChecked: (LinkedPartTotal, Boolean) -> Unit,
+) {
+    if (preview.linkedMedia.isEmpty()) return
+    val unit = if (forManga) "chapter" else "episode"
+    Text(if (forManga) "Linked parts" else "Linked seasons", style = MaterialTheme.typography.titleMedium)
+    references.forEachIndexed { index, ref ->
+        val link = ref.partLink
+        val media = preview.linkedMedia[link.mediaId] ?: return@forEachIndexed
+        val part = "${if (forManga) "Part" else "Season"} ${index + 1}"
+        val name = ref.note.trim().ifEmpty { ref.name.trim() }
+        val option = options[link]
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (name.isEmpty()) part else "$part · $name", style = MaterialTheme.typography.titleSmall)
+            Text(listOfNotNull("AniList #${link.exactLink}", media.title).joinToString(" · "))
+            val details = listOfNotNull(
+                media.format?.let(::catalogFormat),
+                media.runtimeMinutes?.let { "Approx. runtime: ${it / 60}h ${it % 60}m" },
+                media.volumes?.let { "Volumes: $it" },
+                media.communityScore?.let { "AniList community score: $it%" },
+            )
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            val count = media.total
+            if (count == null) {
+                Text("${unit.replaceFirstChar(Char::uppercaseChar)} total unknown on AniList.")
+            } else {
+                val countLabel = "$count $unit" + if (count == 1) "" else "s"
+                when {
+                    link !in uniqueLinks -> Text("Total not offered: this link or part is duplicated.")
+                    option == null -> Text("$countLabel is below your progress (${ref.progress}).")
+                    else -> {
+                        MetadataOption("$part: $countLabel", option in selected, enabled) { onChecked(option, it) }
+                        Text(ref.total?.let { "Current total: $it" } ?: "Current total not set.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun catalogFormat(format: String): String = when (format) {
+    "TV", "OVA", "ONA" -> format
+    "TV_SHORT" -> "TV short"
+    "ONE_SHOT" -> "One-shot"
+    else -> format.replace('_', ' ').lowercase().replaceFirstChar(Char::uppercaseChar)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -306,6 +394,7 @@ private fun AutofillSelectorUI(
     epsChecked: Boolean,
     onEpsCheckedChange: (Boolean) -> Unit,
     totalEpisodes: Int,
+    entryProgress: Int,
     nameChecked: Boolean,
     onNameCheckedChange: (Boolean) -> Unit,
     yearChecked: Boolean,
@@ -399,14 +488,22 @@ private fun AutofillSelectorUI(
 
                 MetadataOption("Cover", coverChecked, autofill.cover_link.isNotBlank(), onCoverCheckedChange)
                 MetadataOption("Banner", bannerChecked, autofill.banner_link.isNotBlank(), onBannerCheckedChange)
-                MetadataOption(
-                    (if (forManga) "Ch. Total:" else "Eps. Total:") + " ${totalEpisodes.takeIf { it > 0 } ?: "Unknown"}",
-                    epsChecked, totalEpisodes > 0, onEpsCheckedChange,
-                )
+                if (totalEpisodes > 0 && totalEpisodes >= entryProgress) {
+                    MetadataOption(
+                        "Linked ${if (forManga) "chapters" else "episodes"}: $totalEpisodes",
+                        epsChecked, true, onEpsCheckedChange,
+                    )
+                }
                 if (!forManga) MetadataOption(
                     "Airing: ${airingWeekday ?: "Unknown"}", airingChecked, airingWeekday != null, onAiringCheckedChange,
                 )
             }
+            val unit = if (forManga) "chapter" else "episode"
+            Text(when {
+                totalEpisodes <= 0 -> "Linked $unit total is unknown."
+                totalEpisodes < entryProgress -> "Linked $unit total ($totalEpisodes) is below your entry progress ($entryProgress)."
+                else -> "The linked $unit total replaces the entry total if selected. It does not include manual rows."
+            }, style = MaterialTheme.typography.bodySmall)
             if (!forManga) {
                 SectionWithCheckAll(
                     label = "Studios",
@@ -438,11 +535,12 @@ private fun AutofillSelectorUI(
                 selectedItems = selectedTags,
                 onSelectionChange = onSelectedTagsChange
             )
+
             val catalogNotes = listOfNotNull(
-                autofill.avg_score.takeIf { it > 0f }?.let { "the community score is: ${formatOneDecimal(it)}%." },
+                autofill.avg_score.takeIf { it > 0f }?.let { "Community score across linked titles: ${(it * 10).toInt() / 10.0}%." },
                 autofill.runtime.takeIf { it > 0 }?.let {
-                    if (forManga) "The manga has a total of $it volumes."
-                    else "The anime has a total runtime of ~${formatMinutes(it)}h."
+                    if (forManga) "Linked titles: $it volumes in total."
+                    else "Total linked runtime: about ${it / 60}h ${it % 60}m."
                 },
             )
             if (catalogNotes.isNotEmpty()) Text("Note: ${catalogNotes.joinToString(" ")}")
@@ -450,24 +548,6 @@ private fun AutofillSelectorUI(
     }
 }
 
-fun formatMinutes(minutes: Int): String {
-    val hours = minutes / 60
-    var minutes = (minutes % 60).toString()
-    if (minutes.length < 2) {
-        minutes = "0$minutes"
-    }
-
-    return ("$hours:$minutes")
-}
-
-fun formatOneDecimal(value: Float): String {
-    val rounded = (value * 10).toInt() / 10.0
-    return if (rounded % 1.0 == 0.0) {
-        "${rounded.toInt()}.0"
-    } else {
-        rounded.toString()
-    }
-}
 
 @Composable
 private fun SectionWithCheckAll(

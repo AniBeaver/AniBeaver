@@ -249,6 +249,7 @@ enum class RequestType(val query: String, val associateClass: KClass<*>) {
             query (${'$'}id: Int!, ${'$'}type: MediaType!) {
             Media(id: ${'$'}id, type: ${'$'}type) {
                 id
+                format
                 meanScore
                 bannerImage
                 nextAiringEpisode { airingAt }

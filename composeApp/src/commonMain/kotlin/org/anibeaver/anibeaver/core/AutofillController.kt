@@ -23,14 +23,24 @@ data class ParsedAutofillData(
     val endYear: Int,
     val cover_link: String,
     var banner_link: String,
-    val avg_score: Float,
     val studios: List<String>,
     val author: List<String>,
     val genres: List<String>,
     val tags: List<String>,
     val airingScheduleWeekday: ReleaseSchedule,
     val eps_total: Int,
-    val runtime: Int
+    val avg_score: Float,
+    val runtime: Int,
+    val linkedMedia: Map<Int, LinkedCatalogMedia> = emptyMap(),
+)
+
+data class LinkedCatalogMedia(
+    val title: String?,
+    val format: String?,
+    val total: Int?,
+    val runtimeMinutes: Long?,
+    val volumes: Int?,
+    val communityScore: Int?,
 )
 
 val emptyParsedAutofillData =
@@ -42,14 +52,14 @@ val emptyParsedAutofillData =
         endYear = 0,
         cover_link = "",
         banner_link = "",
-        avg_score = 0f,
         studios = emptyList(),
         author = emptyList(),
         genres = emptyList(),
         tags = emptyList(),
         airingScheduleWeekday = ReleaseSchedule.Irregular,
-        eps_total = 0,//chapters
-        runtime = 0 //volumes,
+        eps_total = 0, // chapters for manga
+        avg_score = 0f,
+        runtime = 0,
     )
 
 object AutofillController {
@@ -109,10 +119,20 @@ object AutofillController {
             }
         }
 
-        fun inferEpsTotal(autofillDataList: List<AutofillData>, forManga: Boolean): Int {
-            val counts = autofillDataList.map { if (forManga) it.chapters else it.episodes }
-            if (counts.any { it == null || it <= 0 }) return 0
-            return counts.sumOf { it!!.toLong() }.takeIf { it <= Int.MAX_VALUE }?.toInt() ?: 0
+        fun catalogDetails(media: AutofillData): LinkedCatalogMedia {
+            val total = (if (forManga) media.chapters else media.episodes)?.takeIf { it > 0 }
+            val duration = media.duration?.takeIf { it > 0 }
+            return LinkedCatalogMedia(
+                title = media.title?.let { title ->
+                    listOf(title.english, title.romaji, title.native)
+                        .firstNotNullOfOrNull { it?.trim()?.takeIf(String::isNotEmpty) }
+                },
+                format = media.format?.takeIf(String::isNotBlank),
+                total = total,
+                runtimeMinutes = if (!forManga && total != null && duration != null) total.toLong() * duration else null,
+                volumes = if (forManga) media.volumes?.takeIf { it > 0 } else null,
+                communityScore = media.meanScore?.takeIf { it in 1..100 },
+            )
         }
 
         fun inferRuntime(autofillDataList: List<AutofillData>, forManga: Boolean): Int {
@@ -140,6 +160,9 @@ object AutofillController {
                 .filter { it.isNotEmpty() && !it.equals(adultGenre, ignoreCase = true) }
                 .distinctBy(String::lowercase).take(10)
 
+            val mediaById = autofillDataList.associate { it.id to catalogDetails(it) }
+            val totals = mediaById.values.mapNotNull { it.total }
+            val completeTotal = totals.sumOf(Int::toLong).takeIf { totals.size == mediaById.size && it <= Int.MAX_VALUE }
             return ParsedAutofillData(
                 name_jp = inferNames(autofillDataList) { it.native },
                 name_rm = inferNames(autofillDataList) { it.romaji },
@@ -148,14 +171,15 @@ object AutofillController {
                 endYear = releaseYears.maxOrNull() ?: 0,
                 cover_link = inferCoverLink(autofillDataList),
                 banner_link = inferBannerLink(autofillDataList),
-                avg_score = inferAvgScore(autofillDataList),
                 studios = inferStudios(autofillDataList, forManga),
                 author = inferAuthor(autofillDataList, forManga),
                 genres = genres,
                 tags = inferTagSuggestions(autofillDataList, genres),
                 airingScheduleWeekday = if (forManga) ReleaseSchedule.Irregular else inferAiringWeekday(autofillDataList),
-                eps_total = inferEpsTotal(autofillDataList, forManga),
-                runtime = inferRuntime(autofillDataList, forManga)
+                eps_total = completeTotal?.toInt() ?: 0,
+                avg_score = inferAvgScore(autofillDataList),
+                runtime = inferRuntime(autofillDataList, forManga),
+                linkedMedia = mediaById,
             )
         }
 

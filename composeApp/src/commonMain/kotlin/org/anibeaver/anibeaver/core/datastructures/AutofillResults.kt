@@ -1,6 +1,6 @@
 package org.anibeaver.anibeaver.core.datastructures
 
-data class AutofillResultSelection(
+internal data class AutofillResultSelection(
     val name: String?,
     val year: Int?,
     val studios: List<String>,
@@ -9,5 +9,6 @@ data class AutofillResultSelection(
     val cover: String?,
     val banner: String?,
     val airingSchedule: ReleaseSchedule?,
-    val episodes: Int?
+    val episodes: Int?,
+    val partTotals: Set<LinkedPartTotal> = emptySet(),
 )

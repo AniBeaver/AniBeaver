@@ -50,7 +50,7 @@ internal fun EntryReferences(
                         when (target) {
                             LinkTarget.New -> current + Reference(note = if (forManga) defaultNote else title, alId = id, name = title)
                             is LinkTarget.Existing -> current.map { ref ->
-                                if (ref.editorKey == target.key) ref.copy(alId = id, name = title) else ref
+                                if (ref.editorKey == target.key) ref.copy(alId = id, name = title, linkRevision = ref.linkRevision + 1) else ref
                             }
                         }
                     }
@@ -120,13 +120,13 @@ internal fun EntryReferences(
                     forManga = forManga,
                     onNoteChange = { note -> update { it.copy(note = note) } },
                     onSearch = { linkTarget = LinkTarget.Existing(ref.editorKey) },
-                    onUnlink = { update { it.copy(alId = "", name = "", isPriority = false) } },
+                    onUnlink = { update { it.copy(alId = "", name = "", isPriority = false, linkRevision = it.linkRevision + 1) } },
                     onPreferArtwork = { onChange { rows -> rows.map { it.copy(isPriority = it.editorKey == ref.editorKey) } } },
                     onDelete = { onChange { rows -> rows.filterNot { it.editorKey == ref.editorKey } } },
                     onMoveUp = if (index > 0) ({ move(-1) }) else null,
                     onMoveDown = if (index < references.lastIndex) ({ move(1) }) else null,
                 ) {
-                    if (!forManga) SeasonTrackingFields(ref, ::update)
+                    SeasonTrackingFields(ref, forManga, ::update)
                 }
             }
         }

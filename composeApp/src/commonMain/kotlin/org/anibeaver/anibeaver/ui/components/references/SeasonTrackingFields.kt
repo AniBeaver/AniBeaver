@@ -21,16 +21,16 @@ import org.anibeaver.anibeaver.core.datastructures.Reference
 import org.anibeaver.anibeaver.core.datastructures.Status
 
 @Composable
-internal fun SeasonTrackingFields(reference: Reference, onChange: ((Reference) -> Reference) -> Unit) {
+internal fun SeasonTrackingFields(reference: Reference, forManga: Boolean, onChange: ((Reference) -> Reference) -> Unit) {
     var choosingStatus by remember { mutableStateOf(false) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        OptionalCountField("Watched", reference.progress) { value -> onChange { it.copy(progress = value) } }
-        OptionalCountField("Total", reference.total) { value -> onChange { it.copy(total = value) } }
-        Box {
+        OptionalCountField(if (forManga) "Read" else "Watched", reference.progress) { value -> onChange { it.copy(progress = value) } }
+        OptionalCountField(if (forManga) "Ch. Total" else "Total", reference.total) { value -> onChange { it.copy(total = value) } }
+        if (!forManga) Box {
             TextButton(onClick = { choosingStatus = true }) {
                 Text(reference.status?.displayName ?: "Set status")
             }

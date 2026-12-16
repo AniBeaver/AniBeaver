@@ -16,6 +16,7 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
+import org.anibeaver.anibeaver.core.LinkedCatalogMedia
 import org.anibeaver.anibeaver.core.ParsedAutofillData
 import org.anibeaver.anibeaver.core.datastructures.AutofillResultSelection
 import org.anibeaver.anibeaver.core.datastructures.Reference
@@ -35,11 +36,11 @@ class AutofillPopupLayoutTest {
         scrollTo("Refresh AniList")
         activate("Refresh AniList")
         finishLookup(1, emptyParsedAutofillData.copy(name_en = "Score only", avg_score = 92f))
-        scrollTo("Note: the community score is: 92.0%.")
+        scrollTo("Note: Community score across linked titles: 92.0%.")
         scrollTo("Refresh AniList", direction = -1f)
         activate("Refresh AniList")
         finishLookup(2, emptyParsedAutofillData.copy(name_en = "Runtime only", runtime = 90))
-        scrollTo("Note: The anime has a total runtime of ~1:30h.")
+        scrollTo("Note: Total linked runtime: about 1h 30m.")
     }
 
     @Test
@@ -79,8 +80,8 @@ class AutofillPopupLayoutTest {
         finishLookup(0, emptyParsedAutofillData.copy(name_en = "English", name_rm = "Romanized", eps_total = 12, startYear = 2020))
         scrollTo("Romanized")
         activateTitleOption(1)
-        scrollTo("Eps. Total: 12")
-        activate("Eps. Total: 12")
+        scrollTo("Linked episodes: 12")
+        activate("Linked episodes: 12")
         scrollTo("Refresh AniList", direction = -1f)
         activate("Refresh AniList")
         assertEquals(2, pulls)
@@ -97,8 +98,8 @@ class AutofillPopupLayoutTest {
     @Test
     fun failedRefreshBlocksApplyAndRetryKeepsTheSelection() = withPopup(linked = true, deferLookup = true) {
         finishLookup(0, "Original")
-        scrollTo("Eps. Total: 12")
-        activate("Eps. Total: 12")
+        scrollTo("Linked episodes: 12")
+        activate("Linked episodes: 12")
         scrollTo("Refresh AniList", direction = -1f)
         activate("Refresh AniList")
         failLookup(1)
@@ -110,6 +111,55 @@ class AutofillPopupLayoutTest {
         activate("Yes")
         assertEquals("Original", assertNotNull(applied).name)
         assertNull(applied?.episodes)
+    }
+
+    @Test
+    fun cancellingAnInFlightRefreshRequiresAFreshLookupBeforeApply() = withPopup(linked = true, deferLookup = true) {
+        finishLookup(0, "Original")
+        scrollTo("Refresh AniList")
+        activate("Refresh AniList")
+        assertTrue(isDisabled("Apply selected fields"))
+        activate("Back to entry")
+        reopen()
+        assertEquals(3, pulls, "A canceled refresh must not restore the previous data as current")
+        finishLookup(1, "Late canceled response")
+        assertTrue(hasText("Loading AniList metadata…"))
+        assertFalse(hasText("Late canceled response"))
+        finishLookup(2, "Current response")
+        activate("Apply selected fields")
+        activate("Yes")
+        assertEquals(12, assertNotNull(applied).episodes)
+        assertNull(applied?.name, "The old title is no longer available and must be opted in again")
+    }
+
+    @Test
+    fun refreshingAChangedCountRequiresOptingInAgain() = withPopup(linked = true, deferLookup = true) {
+        fun data(total: Int) = emptyParsedAutofillData.copy(
+            name_en = "Example season", eps_total = total,
+            linkedMedia = mapOf(123 to LinkedCatalogMedia(null, null, total, null, null, null)),
+        )
+        finishLookup(0, data(12))
+        val first = "Season 1: 12 episodes"
+        scrollTo(first)
+        activate(first)
+        scrollTo("Refresh AniList", direction = -1f)
+        activate("Refresh AniList")
+        assertTrue(isDisabled("Apply selected fields"))
+        finishLookup(1, data(13))
+        activate("Apply selected fields")
+        activate("Yes")
+        assertEquals(emptySet(), assertNotNull(applied).partTotals)
+        assertEquals(13, applied?.episodes, "The legacy entry total is independent of the row choice")
+    }
+
+    @Test
+    fun replacingThePartWithTheSameMediaIdInvalidatesAnOpenConfirmation() = withPopup(linked = true, deferLookup = true) {
+        finishLookup(0, "Original")
+        activate("Apply selected fields")
+        replaceReference(Reference(note = "Replacement part", alId = "123"))
+        activate("Yes")
+        assertNull(applied)
+        assertEquals(2, pulls, "A new part is a new review source even if the catalog ID is the same")
     }
 
     private fun withPopup(fontScale: Float = 1f, linked: Boolean = false, deferLookup: Boolean = false, test: Popup.() -> Unit) {
@@ -168,6 +218,11 @@ class AutofillPopupLayoutTest {
                     DialogPopupHost()
                 }
             }
+            render()
+        }
+
+        fun replaceReference(reference: Reference) {
+            references = listOf(reference)
             render()
         }
 

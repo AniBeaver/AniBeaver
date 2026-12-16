@@ -54,6 +54,7 @@ fun EditEntryPopup(
     saveFailed: Boolean = false,
     chooseArtwork: suspend () -> Art? = ImageController::chooseAndResaveNewArt,
     aniListSearchTitle: String? = null,
+    ratingSettings: Settings = SettingsController.settings,
 ) {
 
     val quickAddTitle = aniListSearchTitle?.takeIf { forceShowAutofillPopup && it.isNotBlank() }
@@ -64,7 +65,8 @@ fun EditEntryPopup(
     // Legacy personal tags share the genre membership in the current database.
     var genreIds by remember(show) { mutableStateOf(initialValues.personalTagIds()) }
     var description by remember(show) { mutableStateOf(initialValues?.description ?: "") }
-    var rating by remember(show) { mutableStateOf<Float?>(initialValues?.rating?.takeIf { it > 0f }) }
+    // Keep the tier editor's -1 "No rating" value intact when applying unrelated metadata.
+    var rating by remember(show) { mutableStateOf<Float?>(initialValues?.rating?.takeIf { it != 0f }) }
     var status by remember(show) { mutableStateOf(initialValues?.status ?: Status.Planning) }
     var statusHasBeenChanged by remember(show) { mutableStateOf(initialValues?.status != null && initialValues.status != Status.Planning) }
     var releasingEvery by remember(show) { mutableStateOf(initialValues?.releasingEvery ?: ReleaseSchedule.Monday) }
@@ -91,7 +93,7 @@ fun EditEntryPopup(
         authorIds = initialValues?.authorIds ?: emptyList()
         genreIds = initialValues.personalTagIds()
         description = initialValues?.description ?: ""
-        rating = initialValues?.rating?.takeIf { it > 0f }
+        rating = initialValues?.rating?.takeIf { it != 0f }
         status = initialValues?.status ?: Status.Planning
         statusHasBeenChanged = initialValues?.status != null && initialValues.status != Status.Planning
         releasingEvery = initialValues?.releasingEvery ?: ReleaseSchedule.Monday
@@ -150,9 +152,10 @@ fun EditEntryPopup(
         if (selection.name != null) animeName = selection.name
         if (selection.year != null) releaseYear = selection.year.toString()
         selection.airingSchedule?.let { releasingEvery = it }
-        if (selection.episodes != null) {
+        if (selection.episodes != null && selection.episodes >= episodesProgress) {
             episodesTotal = selection.episodes
         }
+        references = references.applyLinkedPartTotals(selection.partTotals)
 
         try {
             if (selection.cover != null && selection.cover.isNotBlank()) {
@@ -236,6 +239,7 @@ fun EditEntryPopup(
             },
             forManga = forManga,
             preselectFields = initialValues == null && forceShowAutofillPopup,
+            entryProgress = episodesProgress,
             preferredTitle = quickAddTitle.takeIf { references.any { ref -> ref.alId == alIdToBePassed } },
         )
         EntryEditorDialog(confirmButton = {
@@ -342,8 +346,8 @@ fun EditEntryPopup(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val useTiers = SettingsController.settings.useTiers
-                                val ratingAliases = SettingsController.settings.ratingAliases
+                                val useTiers = ratingSettings.useTiers
+                                val ratingAliases = ratingSettings.ratingAliases
 
                                 if (useTiers) {
                                     val tierKeys = listOf(10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1)
@@ -356,12 +360,8 @@ fun EditEntryPopup(
                                             if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
                                         }
                                     }
-                                    val tierValues =
-                                        listOf(10f, 9.0f, 8.0f, 7.0f, 6.0f, 5.0f, 4.0f, 3.0f, 2.0f, 1.0f, 0.0f, -1.0f)
-
-                                    val currentTierIndex = tierValues.indexOfFirst {
-                                        (rating ?: 0f) >= it
-                                    }.coerceAtLeast(0)
+                                    val currentTier = rating?.takeIf { it > 0f }?.toInt()?.coerceAtMost(10) ?: -1
+                                    val currentTierIndex = tierKeys.indexOf(currentTier)
 
                                     SimpleDropdown(
                                         options = tierOptions,
@@ -370,16 +370,17 @@ fun EditEntryPopup(
                                         onOptionSelected = { selected ->
                                             val tierIndex = tierOptions.indexOf(selected)
                                             if (tierIndex >= 0) {
-                                                rating = tierValues[tierIndex]
+                                                val tier = tierKeys[tierIndex]
+                                                rating = if (tier == 0) 0.1f else tier.toFloat()
                                             }
                                         },
                                         label = if (status == Status.Planning) "Priority" else "Rating",
                                         modifier = Modifier.weight(1f),
-                                        highlightIfEmpty = rating == null || rating == 0f
+                                        highlightIfEmpty = currentTier == -1
                                     )
                                 } else {
                                     FloatPicker(
-                                        value = rating,
+                                        value = rating?.takeIf { it >= 0f },
                                         onValueChange = { rating = it },
                                         label = if (status == Status.Planning) "Priority" else "Rating",
                                         modifier = Modifier.weight(1f),

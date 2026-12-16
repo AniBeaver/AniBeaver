@@ -56,6 +56,7 @@ data class AutofillData(
     @SerialName("chapters") val chapters: Int? = null,
     @SerialName("volumes") val volumes: Int? = null,
     val nextAiringEpisode: AiringNode? = null,
+    val format: String? = null,
 )
 
 @Serializable
