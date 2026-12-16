@@ -90,7 +90,7 @@ internal fun EntryReferences(
             }
             if (preferred != null && !hasInvalidLink) {
                 OutlinedButton(onClick = onChooseMetadata, enabled = metadataEnabled) {
-                    Text("Choose AniList metadata")
+                    Text("AniList metadata")
                 }
             }
         }

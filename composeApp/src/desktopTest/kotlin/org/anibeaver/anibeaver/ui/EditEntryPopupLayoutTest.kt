@@ -145,8 +145,8 @@ class EditEntryPopupLayoutTest {
             assertFalse(hasVisibleText("Preview AniList metadata"), "Metadata review should not precede the title")
             assertLabelFits("Anime Name")
             scrollTo("Seasons")
-            scrollTo("Choose AniList metadata")
-            assertLabelFits("Choose AniList metadata")
+            scrollTo("AniList metadata")
+            assertLabelFits("AniList metadata")
             assertTrue(hasVisibleText("Seasons"), "Metadata review belongs in the season header")
             assertLabelFits("Save changes")
             assertEquals(0, provider.requests.get(), "Opening the editor should not fetch metadata")
@@ -163,13 +163,13 @@ class EditEntryPopupLayoutTest {
 
             repeat(8) {
                 press(Key.Tab)
-                if (isFocused("Choose AniList metadata")) {
-                    assertLabelFits("Choose AniList metadata")
+                if (isFocused("AniList metadata")) {
+                    assertLabelFits("AniList metadata")
                     return@withEditor
                 }
-                assertFalse(isFocused("Description"), "Forward Tab reached Description before Choose AniList metadata")
+                assertFalse(isFocused("Description"), "Forward Tab reached Description before AniList metadata")
             }
-            fail("Forward Tab did not reach Choose AniList metadata from Airing every")
+            fail("Forward Tab did not reach AniList metadata from Airing every")
         }
     }
 
@@ -233,13 +233,14 @@ class EditEntryPopupLayoutTest {
     fun compactMangaEditorKeepsMetadataBesideTheReferenceControlsAtLargerText() = withAniListFixture { provider ->
         val entry = EntryData(title = "Fixture manga", type = EntryType.Manga,
             references = listOf(Reference(note = "Reference", alId = "42")))
-        withEditor(300, 380, forManga = true, fixture = entry, api = provider.api, fontScale = 1.3f) {
+        withEditor(300, 380, forManga = true, fixture = entry, api = provider.api, fontScale = 1.5f) {
             assertLabelFits("Manga name")
+            scrollTo("Personal tags")
             assertLabelFits("Personal tags")
             scrollTo("AniList references")
             assertLabelFits("AniList references")
-            scrollTo("Choose AniList metadata")
-            assertLabelFits("Choose AniList metadata")
+            scrollTo("AniList metadata")
+            assertLabelFits("AniList metadata")
             assertTrue(hasVisibleText("AniList references"))
             assertEquals(0, provider.requests.get())
         }
@@ -273,7 +274,7 @@ class EditEntryPopupLayoutTest {
             withEditor(600, 600, fixture = null, api = provider.api) {
                 setText("Anime Name", "Offline entry")
                 scrollTo("Seasons")
-                assertFalse(hasText("Choose AniList metadata"))
+                assertFalse(hasText("AniList metadata"))
                 assertTrue(hasText("Use + to add a season from AniList, or link an existing season, to choose metadata."))
                 activateDescription("Add season")
                 activate("Manual season")
@@ -376,16 +377,16 @@ class EditEntryPopupLayoutTest {
             val entry = EntryData(title = "Original", episodesTotal = 20, releasingEvery = ReleaseSchedule.Thursday, references = listOf(linked))
             withEditor(600, 600, fixture = entry, api = provider.api) {
                 setText("Anime Name", "My local draft")
-                scrollTo("Choose AniList metadata")
-                activate("Choose AniList metadata")
+                scrollTo("AniList metadata")
+                activate("AniList metadata")
                 awaitText("Retry AniList")
                 assertFalse(hasText("Apply selected fields"))
                 activate("Back to entry")
                 scrollTo("Anime Name", direction = -1f)
                 assertEquals("My local draft", fieldText("Anime Name"))
                 provider.failMetadata.set(false)
-                scrollTo("Choose AniList metadata")
-                activate("Choose AniList metadata")
+                scrollTo("AniList metadata")
+                activate("AniList metadata")
                 awaitText("Choose fields to apply")
                 assertFalse(isActionEnabled("Apply selected fields"), "Existing drafts start with no replacement fields selected")
                 scrollTo("Eps. Total: 12")
@@ -432,8 +433,8 @@ class EditEntryPopupLayoutTest {
                     focusField("Personal tags")
                     type("Not yet applied")
 
-                    scrollTo("Choose AniList metadata")
-                    activate("Choose AniList metadata")
+                    scrollTo("AniList metadata")
+                    activate("AniList metadata")
                     awaitText("Choose fields to apply")
                     scrollTo("Unchecked suggestion")
                     activate("Unchecked suggestion")
@@ -444,8 +445,8 @@ class EditEntryPopupLayoutTest {
                     scrollTo("Personal tags", direction = -1f)
                     assertEquals("Not yet applied", fieldText("Personal tags"))
 
-                    scrollTo("Choose AniList metadata")
-                    activate("Choose AniList metadata")
+                    scrollTo("AniList metadata")
+                    activate("AniList metadata")
                     awaitText("Choose fields to apply")
                     scrollTo("Unchecked suggestion")
                     activate("Unchecked suggestion") // Clear the selection retained by the review dialog.
