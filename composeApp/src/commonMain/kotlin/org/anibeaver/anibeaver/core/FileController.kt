@@ -5,6 +5,11 @@ import io.github.vinceglb.filekit.dialogs.FileKitMode
 import io.github.vinceglb.filekit.dialogs.FileKitType
 import io.github.vinceglb.filekit.dialogs.openDirectoryPicker
 import io.github.vinceglb.filekit.dialogs.openFilePicker
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.IOException
+import java.util.concurrent.TimeUnit
 
 object FileController {
     suspend fun chooseFile(extensions: List<String>): PlatformFile? {
@@ -56,20 +61,7 @@ object FileController {
 
     fun openFolderInExplorer(folderPath: String) {
         try {
-            val os = System.getProperty("os.name").lowercase()
-            when {
-                os.contains("win") -> {
-                    Runtime.getRuntime().exec(arrayOf("explorer.exe", folderPath))
-                }
-
-                os.contains("mac") -> {
-                    Runtime.getRuntime().exec(arrayOf("open", folderPath))
-                }
-
-                else -> { // Linux and others
-                    Runtime.getRuntime().exec(arrayOf("xdg-open", folderPath))
-                }
-            }
+            Runtime.getRuntime().exec(arrayOf(folderLauncher(), folderPath))
         } catch (e: Exception) {
             e.printStackTrace()
         }
@@ -85,8 +77,32 @@ object FileController {
         }
     }
 
-    fun getAppDataDirectory(): String {
-        return FileKit.filesDir.path
+    fun getAppFilesDirectory(): String = FileKit.filesDir.path
+
+    /** Used by Settings so a failed file-manager launch can be shown in the UI. */
+    suspend fun revealDataFolder(folderPath: String): Unit = withContext(Dispatchers.IO) {
+        val directory = File(folderPath).absoluteFile
+        if (!directory.isDirectory) throw IOException("Folder does not exist: $directory")
+
+        val launcher = folderLauncher()
+        val process = ProcessBuilder(launcher, directory.path)
+            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            .redirectError(ProcessBuilder.Redirect.DISCARD)
+            .start()
+        process.outputStream.close()
+        // Explorer can return a nonzero exit code even when it opens the folder.
+        if (launcher != "explorer.exe" && process.waitFor(3, TimeUnit.SECONDS) && process.exitValue() != 0) {
+            throw IOException("$launcher could not open $directory")
+        }
+    }
+
+    private fun folderLauncher(): String {
+        val os = System.getProperty("os.name").lowercase()
+        return when {
+            os.contains("win") -> "explorer.exe"
+            os.contains("mac") -> "open"
+            else -> "xdg-open"
+        }
     }
 }
 

@@ -1,6 +1,8 @@
 package org.anibeaver.anibeaver.core
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.api.ApiHandler
 import org.anibeaver.anibeaver.api.RequestType
@@ -50,8 +52,7 @@ val emptyParsedAutofillData =
 
 object AutofillController {
     fun idIsValid(mediaId: String): Boolean {
-        return mediaId.isNotBlank() && mediaId.toIntOrNull() != null && mediaId.all { it.isDigit() }
-        //TODO: actually check if an id like this exists
+        return mediaId.all { it in '0'..'9' } && (mediaId.toIntOrNull() ?: 0) > 0
     }
 
     fun pullParsedAutofill(
@@ -59,8 +60,13 @@ object AutofillController {
         onResult: (ParsedAutofillData) -> Unit,
         scope: CoroutineScope,
         priorityIndex: Int? = null,
-        onError: ((String) -> Unit)? = null
+        onError: ((String) -> Unit)? = null,
+        forManga: Boolean,
     ) {
+        val linkedIds = mediaIds.filter(::idIsValid).distinct()
+        val preferredId = priorityIndex?.let(linkedIds::getOrNull)?.toInt()
+        val validIds = linkedIds.distinctBy { it.toInt() }
+
         fun inferAiringScheduleWeekday(airingAts: List<Long>, airingScheduleErrorRatio: Float): ReleaseSchedule {
             val weekdays = ReleaseSchedule.entries.filter { it != ReleaseSchedule.Irregular }
             val secondsInDay = 86400L
@@ -81,9 +87,7 @@ object AutofillController {
         }
 
         fun cleanName(name: String?): String? {
-            return name?.replace(Regex("(?i)season\\s*\\d*"), "")
-                ?.replace(Regex(":+$"), "")
-                ?.trim()
+            return name?.replace(Regex("(?i)(?:\\s*:\\s*|\\s+)season\\s*\\d+$"), "")?.trimEnd()
         }
 
         fun commonPrefix(strings: List<String>): String {
@@ -96,21 +100,20 @@ object AutofillController {
             return strings[0].substring(0, end).trim().replace(Regex(":+$"), "")
         }
 
-        //TODO: anilist doesn't seem to have end/start year and chapter counts for unfinished manga
+        fun releaseYear(data: AutofillData): Int? = data.startDate?.year ?: data.seasonYear
+
         fun inferYearRange(autofillDataList: List<AutofillData>): Pair<Int, Int> {
-            val years = autofillDataList.mapNotNull { it.seasonYear }
+            val years = autofillDataList.mapNotNull(::releaseYear)
             return Pair(years.minOrNull() ?: 0, years.maxOrNull() ?: 0)
         }
 
         fun inferCoverLink(autofillDataList: List<AutofillData>): String =
-            priorityIndex?.let { idx ->
-                autofillDataList.getOrNull(idx)?.coverImage?.medium
-            } ?: autofillDataList.firstNotNullOfOrNull { it.coverImage?.medium } ?: ""
+            autofillDataList.find { it.id == preferredId }?.coverImage?.medium?.takeIf { it.isNotBlank() }
+                ?: autofillDataList.firstNotNullOfOrNull { it.coverImage?.medium?.takeIf(String::isNotBlank) } ?: ""
 
         fun inferBannerLink(autofillDataList: List<AutofillData>): String =
-            priorityIndex?.let { idx ->
-                autofillDataList.getOrNull(idx)?.bannerImage
-            } ?: autofillDataList.firstNotNullOfOrNull { it.bannerImage } ?: ""
+            autofillDataList.find { it.id == preferredId }?.bannerImage?.takeIf { it.isNotBlank() }
+                ?: autofillDataList.firstNotNullOfOrNull { it.bannerImage?.takeIf(String::isNotBlank) } ?: ""
 
         fun inferAvgScore(autofillDataList: List<AutofillData>): Float =
             autofillDataList.mapNotNull { it.meanScore }.let { if (it.isNotEmpty()) it.average().toFloat() else 0f }
@@ -132,10 +135,7 @@ object AutofillController {
                 val result = autofillDataList
                     .flatMap { data ->
                         data.staff?.edges
-                            ?.filter { edge ->
-                                edge.role?.contains("story", ignoreCase = true) == true ||
-                                        edge.role?.contains("art", ignoreCase = true) == true
-                            }
+                            ?.filter { edge -> edge.role?.substringBefore('(')?.trim()?.lowercase() in mangaCreatorRoles }
                             ?.mapNotNull { edge -> edge.node?.name?.full }
                             ?: emptyList()
                     }
@@ -162,22 +162,25 @@ object AutofillController {
             autofillDataList.flatMap { it.airingSchedule?.nodes ?: emptyList() }
                 .mapNotNull { it.airingAt }
 
-        fun inferEpsTotal(autofillDataList: List<AutofillData>, forManga: Boolean): Int =
-            autofillDataList.mapNotNull { if (!forManga) it.episodes else it.chapters }.takeIf { it.isNotEmpty() }
-                ?.let { it.sum() } ?: 0
+        fun inferEpsTotal(autofillDataList: List<AutofillData>, forManga: Boolean): Int {
+            val counts = autofillDataList.map { if (forManga) it.chapters else it.episodes }
+            if (counts.any { it == null || it <= 0 }) return 0
+            return counts.sumOf { it!!.toLong() }.takeIf { it <= Int.MAX_VALUE }?.toInt() ?: 0
+        }
 
         fun inferMostCurrentAiringAts(autofillDataList: List<AutofillData>): List<Long> {
-            val mostCurrentYear = autofillDataList.maxOfOrNull { it.seasonYear ?: Int.MIN_VALUE }
-            val mostCurrent = autofillDataList.filter { it.seasonYear == mostCurrentYear }
+            val mostCurrentYear = autofillDataList.mapNotNull(::releaseYear).maxOrNull()
+            val mostCurrent = autofillDataList.filter { releaseYear(it) == mostCurrentYear }
             return mostCurrent.flatMap { it.airingSchedule?.nodes ?: emptyList() }
                 .mapNotNull { it.airingAt }
             //TODO: Change infer airing and UI so instead of just a checkbox it has a series of radio buttons (just like Sync Name but under Sync Schedule) with an airing date for each reference's note (e.g "Season 1 airing Saturday", "Seasong 2 airing Sunday" etc. Also if the note is "Season" you can automatically shorten it to s. for these ui elements - just maybe, for now this works
         }
 
         fun inferNames(autofillDataList: List<AutofillData>, selector: (AutofillTitle) -> String?): String {
-            val names = autofillDataList.mapNotNull { it.title?.let(selector)?.let { n -> cleanName(n) } }
+            val names = autofillDataList.mapNotNull { it.title?.let(selector)?.trim() }
                 .filter { it.isNotBlank() }
-            return if (names.isNotEmpty()) commonPrefix(names) else ""
+            if (names.distinct().size <= 1) return names.firstOrNull().orEmpty()
+            return commonPrefix(names.mapNotNull(::cleanName))
         }
 
         fun inferRuntime(autofillDataList: List<AutofillData>, forManga: Boolean): Int =
@@ -195,7 +198,7 @@ object AutofillController {
 
         fun parseAutofillDataList(autofillDataList: List<AutofillData>): ParsedAutofillData {
             if (autofillDataList.isEmpty()) return emptyParsedAutofillData
-            val forManga = autofillDataList[0].type == "MANGA" //FIXME: idk maybe different
+
             return ParsedAutofillData(
                 name_jp = inferNames(autofillDataList) { it.native },
                 name_rm = inferNames(autofillDataList) { it.romaji },
@@ -215,40 +218,35 @@ object AutofillController {
             )
         }
 
-        val apiHandler: ApiHandler = GlobalContext.get().get()
-
-        val results = mutableListOf<AutofillData>()
-        var completed = 0
-        var failed = false
-        val validIds = mediaIds.filter { idIsValid(it) }
         if (validIds.isEmpty()) {
-            onResult(parseAutofillDataList(results))
+            onResult(emptyParsedAutofillData)
             return
         }
         scope.launch {
+            val apiHandler: ApiHandler = GlobalContext.get().get()
+            val results = mutableListOf<AutofillData>()
+            val mediaType = if (forManga) "MANGA" else "ANIME"
             for (mediaId in validIds) {
                 try {
                     apiHandler.makeRequest(
-                        variables = mapOf("id" to mediaId),
+                        variables = mapOf("id" to mediaId, "type" to mediaType),
                         valueSetter = ValueSetter { mediaQuery: AutofillMediaQuery ->
-                            if (!failed) {
-                                results.add(mediaQuery.data.media)
-                                completed++
-                                if (completed == validIds.size) {
-                                    onResult(parseAutofillDataList(results))
-                                }
-                            }
+                            results.add(mediaQuery.data.media)
                         },
                         requestType = RequestType.AUTOFILL_MEDIA
                     )
-                } catch (e: Exception) {
-                    if (!failed) {
-                        failed = true
-                        onError?.invoke("AniList ID $mediaId doesn't exist on AniList (404 error)")
-                    }
-                    break
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    ensureActive()
+                    onError?.invoke("Couldn’t load ${mediaType.lowercase()} metadata for AniList ID $mediaId.")
+                    return@launch
                 }
             }
+            ensureActive()
+            onResult(parseAutofillDataList(results))
         }
     }
+
+    private val mangaCreatorRoles = setOf("story", "art", "story & art", "original story", "original creator")
 }

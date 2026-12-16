@@ -3,12 +3,26 @@ package org.anibeaver.anibeaver.core
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import io.github.vinceglb.filekit.*
+import androidx.compose.runtime.snapshots.Snapshot
+import io.github.vinceglb.filekit.FileKit
+import io.github.vinceglb.filekit.PlatformFile
+import io.github.vinceglb.filekit.atomicMove
+import io.github.vinceglb.filekit.filesDir
+import io.github.vinceglb.filekit.path
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import java.io.File
+import java.io.FileOutputStream
+
+internal val BACKUP_INTERVAL_MINUTES = 1..1440
+internal val BACKUP_RETENTION = 1..100
 
 // Centralized tier labels used in settings UI and as default aliases
 val DEFAULT_TIER_LABELS = mapOf(
@@ -49,96 +63,117 @@ data class Settings(
 )
 
 object SettingsController {
-    private val filesDir = FileKit.filesDir
-    private val settingsDir = filesDir / "settings"
-    private val settingsFile = settingsDir / "settings.json"
-    private val defaultSettingsFile = settingsDir / "defaultSettings.json"
+    private val store = SettingsStore { File(FileKit.filesDir.path, "settings") }
+    val settings: Settings get() = store.settings
 
+    suspend fun loadSettings() = store.loadSettings()
+
+    internal fun updateSettings(change: (Settings) -> Settings): Deferred<Result<Unit>> = store.updateSettings(change)
+
+    suspend fun resetToDefaults() = store.resetToDefaults()
+
+    suspend fun shutdown() = store.shutdown()
+
+    fun getMaxBackupsToKeep(): Int = settings.maxBackupsToKeep
+}
+
+internal class SettingsStore(private val settingsDir: () -> File) {
+    private val requests = Channel<suspend () -> Unit>(Channel.UNLIMITED)
+    private val writer = CoroutineScope(Dispatchers.IO).launch {
+        for (request in requests) request()
+    }
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
     }
 
-    var settings by mutableStateOf(Settings())
-        private set
+    private var committedSettings by mutableStateOf(Settings())
+    val settings: Settings get() = committedSettings
 
-    private fun createSettingsDir() {
-        FileController.createDirectory(settingsDir)
+    private fun publish(value: Settings) {
+        // Notify snapshotFlow even when no active composition is observing settings.
+        Snapshot.withMutableSnapshot { committedSettings = value }
     }
 
-    suspend fun writeDefaultSettingsFile() {
-        try {
-            createSettingsDir()
-            val defaultSettings = Settings()
-            val jsonString = json.encodeToString(Settings.serializer(), defaultSettings)
-            defaultSettingsFile.write(jsonString.toByteArray())
-            println("[SettingsController] Default settings file written successfully")
-        } catch (e: Exception) {
-            println("[SettingsController] Failed to write default settings file: ${e.message}")
-            e.printStackTrace()
-        }
-    }
-
-    suspend fun loadSettings() {
-        try {
-            // Ensure default settings file exists
-            if (!defaultSettingsFile.exists()) {
-                writeDefaultSettingsFile()
+    // Enqueue synchronously: submission order must not depend on IO worker scheduling.
+    private fun submit(operation: suspend () -> Unit): Deferred<Result<Unit>> {
+        val done = CompletableDeferred<Result<Unit>>()
+        val request: suspend () -> Unit = {
+            try {
+                operation()
+                done.complete(Result.success(Unit))
+            } catch (e: CancellationException) {
+                done.cancel(e)
+            } catch (e: Exception) {
+                // The settings screen may no longer be present when a queued write fails.
+                System.err.println("Settings operation failed: ${e.message}")
+                done.complete(Result.failure(e))
             }
+        }
+        if (requests.trySend(request).isFailure) {
+            done.complete(Result.failure(IllegalStateException("Settings storage is closed.")))
+        }
+        return done
+    }
 
-            if (!settingsFile.exists()) {
-                // Create default settings file
-                saveSettings()
-                return
+    suspend fun loadSettings() = submit {
+        val directory = settingsDir()
+        val file = File(directory, "settings.json")
+        val defaults = Settings()
+        if (file.exists()) {
+            val loaded = json.decodeFromString<Settings>(file.readText())
+            publish(loaded.copy(ratingColors = defaults.ratingColors + loaded.ratingColors).validated())
+        } else {
+            writeAtomically(file, defaults)
+            publish(defaults)
+        }
+        val defaultFile = File(directory, "defaultSettings.json")
+        if (!defaultFile.exists()) {
+            try {
+                writeAtomically(defaultFile, defaults)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                System.err.println("Could not write the reference copy of default settings: ${e.message}")
             }
-
-            val jsonString = settingsFile.readBytes().decodeToString()
-            val loadedSettings = json.decodeFromString(Settings.serializer(), jsonString)
-
-            val defaultRatingColors = Settings().ratingColors
-            val mergedRatingColors = defaultRatingColors + loadedSettings.ratingColors
-
-            val defaultRatingAliases = Settings().ratingAliases
-            val mergedRatingAliases = defaultRatingAliases + loadedSettings.ratingAliases
-
-            settings = loadedSettings.copy(
-                ratingColors = mergedRatingColors,
-                ratingAliases = mergedRatingAliases
-            )
-            println("[SettingsController] Settings loaded successfully")
-        } catch (e: Exception) {
-            println("[SettingsController] Failed to load settings: ${e.message}")
-            e.printStackTrace()
         }
+    }.await().getOrThrow()
+
+    fun updateSettings(change: (Settings) -> Settings): Deferred<Result<Unit>> = submit {
+        val candidate = change(settings).validated()
+        writeAtomically(File(settingsDir(), "settings.json"), candidate)
+        publish(candidate)
     }
 
-    suspend fun saveSettings() {
+    suspend fun resetToDefaults() = updateSettings { Settings() }.await().getOrThrow()
+
+    suspend fun shutdown() {
+        requests.close()
+        writer.join()
+    }
+
+    private fun Settings.validated() = copy(
+        backupIntervalMinutes = backupIntervalMinutes.coerceIn(BACKUP_INTERVAL_MINUTES),
+        maxBackupsToKeep = maxBackupsToKeep.coerceIn(BACKUP_RETENTION),
+        ratingColors = ratingColors.toMap(),
+        ratingAliases = ratingAliases.toMap(),
+    )
+
+    private suspend fun writeAtomically(file: File, value: Settings) {
+        val directory = checkNotNull(file.parentFile)
+        check(directory.isDirectory || directory.mkdirs() || directory.isDirectory) {
+            "Could not create the settings directory: $directory"
+        }
+        val temporary = File.createTempFile(".settings-", ".tmp", directory)
         try {
-            createSettingsDir()
-            val jsonString = json.encodeToString(Settings.serializer(), settings)
-            settingsFile.write(jsonString.toByteArray())
-            println("[SettingsController] Settings saved successfully")
-        } catch (e: Exception) {
-            println("[SettingsController] Failed to save settings: ${e.message}")
-            e.printStackTrace()
+            FileOutputStream(temporary).use { output ->
+                output.write(json.encodeToString(Settings.serializer(), value).encodeToByteArray())
+                output.fd.sync()
+            }
+            // Both paths are app-private local files, never document-provider URIs.
+            PlatformFile(temporary.path).atomicMove(PlatformFile(file.path))
+        } finally {
+            temporary.delete()
         }
     }
-
-    fun updateSettings(newSettings: Settings) {
-        settings = newSettings
-        CoroutineScope(Dispatchers.IO).launch {
-            saveSettings()
-        }
-    }
-
-    suspend fun resetToDefaults() {
-        settings = Settings()
-        saveSettings()
-        println("[SettingsController] Settings reset to defaults")
-    }
-
-    fun getBackupIntervalMinutes(): Int = settings.backupIntervalMinutes
-    fun getMaxBackupsToKeep(): Int = settings.maxBackupsToKeep
-    fun getRatingColor(rating: Int): String? = settings.ratingColors[rating]
 }
-

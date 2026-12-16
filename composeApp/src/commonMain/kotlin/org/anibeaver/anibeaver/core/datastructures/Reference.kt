@@ -4,5 +4,10 @@ data class Reference(
     val note: String,
     val alId: String,
     val name: String = "",
-    val isPriority: Boolean = false
+    val isPriority: Boolean = false,
+    val progress: Int? = null,
+    val total: Int? = null,
+    val status: Status? = null,
+    internal val editorKey: String = java.util.UUID.randomUUID().toString(),
+    internal val persistedId: Long = 0,
 )

@@ -4,19 +4,26 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
+import kotlinx.coroutines.CancellationException
 import org.anibeaver.anibeaver.core.EntriesController
-import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.*
+import org.anibeaver.anibeaver.db.canIncrementProgress
+import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.ui.components.CardGroup
 import org.anibeaver.anibeaver.ui.components.EntryCard
 import org.anibeaver.anibeaver.ui.components.basic.SimpleDropdown
@@ -26,7 +33,6 @@ import org.anibeaver.anibeaver.ui.theme.Typography
 import org.jetbrains.compose.ui.tooling.preview.Preview
 import kotlin.math.max
 
-@Suppress("UnusedBoxWithConstraintsScope")
 @Composable
 @Preview
 fun EntriesScreen(
@@ -34,16 +40,21 @@ fun EntriesScreen(
     forManga: Boolean,
     viewModel: AnimeViewModel = AnimeViewModel()
 ) {
+    val quickProgress = remember(viewModel, forManga) { QuickProgressActions(viewModel) }
     var showEditEntryPopup by remember { mutableStateOf(false) }
     var showAutofillPopup by remember { mutableStateOf(false) }
     var currentEditedEntryId by remember { mutableStateOf<Int?>(null) }
+    var editorBase by remember { mutableStateOf<EntryData?>(null) }
+    var editorSaving by remember { mutableStateOf(false) }
+    var editorSaveResult by remember { mutableStateOf<EditorSaveResult?>(null) }
     var showManageTags by remember { mutableStateOf(false) }
     var showFilter by remember { mutableStateOf(false) }
     var showNewTagPopupFromManage by remember { mutableStateOf(false) }
     var newTagTypeFromManage by remember { mutableStateOf(TagType.GENRE) }
     var sortBy by remember { mutableStateOf(SortingBy.Rating) }
-    var sortOrder by remember { mutableStateOf(SortingType.Ascending) }
+    var sortOrder by remember { mutableStateOf(SortingType.Descending) }
     var groupByStatus by remember { mutableStateOf(true) }
+    var titleSearch by rememberSaveable(forManga) { mutableStateOf("") }
 
     val filterData by if (forManga) viewModel.mangaFilterData.collectAsState() else viewModel.animeFilterData.collectAsState()
     val collapsedStatuses by if (forManga) viewModel.mangaCollapsedStatuses.collectAsState() else viewModel.animeCollapsedStatuses.collectAsState()
@@ -65,7 +76,12 @@ fun EntriesScreen(
         val columns = max(1, ((totalWidth + cardSpacing) / (cardWidth + cardSpacing)).toInt())
 
         fun showEntryPopup(id: Int?, alsoShowAutofillPopup: Boolean = false) { //id = null for empty
+            if (showEditEntryPopup) return
+            val initial = EntriesController.getEntryDataById(id)
+            if (id != null && initial == null) return
             currentEditedEntryId = id
+            editorBase = initial
+            editorSaveResult = null
             showAutofillPopup = alsoShowAutofillPopup
             showEditEntryPopup = true
         }
@@ -76,13 +92,41 @@ fun EntriesScreen(
             Text(if (forManga) "Manga" else "Anime", style = Typography.headlineLarge)
 
             Row(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                OutlinedTextField(
+                    value = titleSearch,
+                    onValueChange = { titleSearch = it },
+                    label = { Text("Search titles") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f)
+                )
+                if (titleSearch.isNotEmpty()) {
+                    TextButton(onClick = { titleSearch = "" }) { Text("Clear search") }
+                }
+            }
+
+            EntriesController.entriesVersion // trigger recomposition on version change
+            val currentEntryType = if (forManga) EntryType.Manga else EntryType.Anime
+            val entriesOfCurrentType = EntriesController.entries.filter { it.entryData.type == currentEntryType }
+            val filteredEntries = entriesOfCurrentType.filter { it.matchesFilter(filterState.filterData) }
+            val query = titleSearch.trim()
+            val matchingEntries = if (query.isEmpty()) filteredEntries else filteredEntries.filter {
+                it.entryData.title?.contains(query, ignoreCase = true) == true
+            }
+
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                itemVerticalAlignment = Alignment.CenterVertically
+            ) {
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(onClick = { showManageTags = true }, modifier = Modifier.height(48.dp)) {
                         Text("Manage tags")
@@ -92,62 +136,61 @@ fun EntriesScreen(
                     }
 
                     FilterInfo(
-                        forManga = forManga,
-                        filterState = filterState,
+                        filteredCount = filteredEntries.size,
+                        hiddenCount = entriesOfCurrentType.size - filteredEntries.size,
                         onClearFilters = { filterState.clear() }
                     )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Card(modifier = Modifier.height(72.dp)) {
-                        Row(
-                            Modifier.padding(horizontal = 8.dp, vertical = 4.dp).fillMaxHeight(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            SimpleDropdown(
-                                options = SortingBy.entries,
-                                selectedOption = sortBy,
-                                onOptionSelected = { sortBy = it },
-                                label = "Sort by",
-                                modifier = Modifier.width(160.dp)
-                            )
-                            SimpleDropdown(
-                                options = SortingType.entries,
-                                selectedOption = sortOrder,
-                                onOptionSelected = { sortOrder = it },
-                                label = "Sort order",
-                                modifier = Modifier.width(160.dp)
-                            )
-                        }
+                Card {
+                    FlowRow(
+                        Modifier.heightIn(min = 72.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        SimpleDropdown(
+                            options = SortingBy.entries,
+                            selectedOption = sortBy,
+                            onOptionSelected = { sortBy = it },
+                            label = "Sort by",
+                            modifier = Modifier.width(160.dp)
+                        )
+                        SimpleDropdown(
+                            options = SortingType.entries,
+                            selectedOption = sortOrder,
+                            onOptionSelected = { sortOrder = it },
+                            label = "Sort order",
+                            modifier = Modifier.width(160.dp)
+                        )
                     }
-                    Card(modifier = Modifier.height(72.dp)) {
-                        Row(
-                            Modifier.fillMaxHeight().padding(horizontal = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Text("Group by status:")
-                            Checkbox(
-                                checked = groupByStatus,
-                                onCheckedChange = { checked -> groupByStatus = checked }
-                            )
-                        }
+                }
+                Card {
+                    Row(
+                        Modifier.heightIn(min = 72.dp).padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("Group by status:")
+                        Checkbox(
+                            checked = groupByStatus,
+                            onCheckedChange = { checked -> groupByStatus = checked }
+                        )
                     }
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(onClick = { filterState.collapseAll() }, modifier = Modifier.height(48.dp)) {
-                        Text("Collapse All")
-                    }
-                    Button(onClick = { filterState.expandAll() }, modifier = Modifier.height(48.dp)) {
-                        Text("Expand All")
+                if (groupByStatus && query.isEmpty()) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Button(onClick = { filterState.collapseAll() }, modifier = Modifier.height(48.dp)) {
+                            Text("Collapse All")
+                        }
+                        Button(onClick = { filterState.expandAll() }, modifier = Modifier.height(48.dp)) {
+                            Text("Expand All")
+                        }
                     }
                 }
             }
@@ -159,13 +202,25 @@ fun EntriesScreen(
                     show = showEditEntryPopup,
                     onDismiss = { showEditEntryPopup = false },
                     onConfirm = { entryData ->
-                        viewModel.upsertAnimeEntry(currentEditedEntryId, entryData)
-                        showEditEntryPopup = false
+                        if (!editorSaving && editorSaveResult != EditorSaveResult.Conflict) {
+                            editorSaving = true
+                            editorSaveResult = null
+                            viewModel.upsertAnimeEntry(currentEditedEntryId, entryData.copy(
+                                trackingRevision = editorBase?.trackingRevision,
+                            )) { result ->
+                                editorSaving = false
+                                editorSaveResult = result
+                                if (result == EditorSaveResult.Saved) showEditEntryPopup = false
+                            }
+                        }
                     },
                     forceShowAutofillPopup = showAutofillPopup,
                     alIdToBePassed = "",
-                    initialValues = EntriesController.getEntryDataById(currentEditedEntryId),
-                    forManga = forManga
+                    initialValues = editorBase,
+                    forManga = forManga,
+                    saving = editorSaving,
+                    saveConflict = editorSaveResult == EditorSaveResult.Conflict,
+                    saveFailed = editorSaveResult == EditorSaveResult.Failed,
                 )
             }
             ManageTagsModal(
@@ -193,41 +248,40 @@ fun EntriesScreen(
                 show = showNewTagPopupFromManage,
                 onDismiss = { showNewTagPopupFromManage = false },
                 onConfirm = { name, color, type ->
-                    TagsController.addTag(name, color, type)
+                    viewModel.addStandaloneTag(name, color, type)
                     showNewTagPopupFromManage = false
                 },
                 initialType = newTagTypeFromManage,
                 excludedTypes = if (forManga) listOf(TagType.STUDIO) else listOf(TagType.AUTHOR)
             )
 
-            val allEntries = EntriesController.entries
-            EntriesController.entriesVersion // trigger recomposition on version change
-
-            val currentEntryType = if (forManga) EntryType.Manga else EntryType.Anime
-            val entriesOfCurrentType = allEntries.filter { it.entryData.type == currentEntryType }
-
-            val filteredEntries = entriesOfCurrentType.filter { it.matchesFilter(filterState.filterData) }
-            val entriesToShow = sortEntries(filteredEntries, sortBy, sortOrder)
-
             Spacer(Modifier.height(8.dp))
 
-            EntryGrid(
-                entriesToShow = entriesToShow,
-                columns = columns,
-                cardWidth = cardWidth,
-                cardSpacing = cardSpacing,
-                onEdit = { entryId -> showEntryPopup(entryId) },
-                onDelete = { entryId ->
-                    val entryName = EntriesController.getEntryDataById(entryId)?.title ?: "this entry"
-                    showConfirmation(
-                        message = "Delete \"$entryName\"?", onAccept = {
-                            viewModel.deleteAnimeEntry(entryId)
-                        })
-                },
-                groupByStatus = groupByStatus,
-                filterState = filterState,
-                forManga = forManga
-            )
+            when {
+                entriesOfCurrentType.isEmpty() -> Text(
+                    if (forManga) "No manga in your library yet." else "No anime in your library yet."
+                )
+                matchingEntries.isEmpty() -> Text("No entries match your search or filters.")
+                else -> EntryGrid(
+                    entriesToShow = sortEntries(matchingEntries, sortBy, sortOrder),
+                    columns = columns,
+                    cardWidth = cardWidth,
+                    cardSpacing = cardSpacing,
+                    onEdit = { entryId -> showEntryPopup(entryId) },
+                    onDelete = { entryId ->
+                        val entryName = EntriesController.getEntryDataById(entryId)?.title ?: "this entry"
+                        showConfirmation(
+                            message = "Delete \"$entryName\"?", onAccept = {
+                                viewModel.deleteAnimeEntry(entryId)
+                            })
+                    },
+                    groupByStatus = groupByStatus,
+                    searching = query.isNotEmpty(),
+                    quickProgress = quickProgress,
+                    filterState = filterState,
+                    forManga = forManga
+                )
+            }
         }
     }
 }
@@ -268,67 +322,112 @@ data class AnimeFilterState(
 
 
 private fun sortEntries(entries: List<Entry>, primarySortBy: SortingBy, sortType: SortingType): List<Entry> {
-
-    fun statusWeight(s: Status) = when (s) {
-        Status.Watching -> 10
-        Status.Paused -> 1
-        Status.Planning -> 3
-        Status.Completed -> 5
-        Status.Dropped -> 0
+    fun ascending(by: SortingBy): Comparator<Entry> = when (by) {
+        SortingBy.Rating -> compareBy { it.entryData.rating }
+        SortingBy.Title -> compareBy { it.entryData.title?.lowercase() }
+        SortingBy.Rewatches -> compareBy { it.entryData.rewatches }
+        SortingBy.Year -> compareBy { it.entryData.releaseYear.toIntOrNull() ?: Int.MIN_VALUE }
+        SortingBy.Length -> compareBy { it.entryData.episodesTotal }
     }
 
-    val comparators: Map<SortingBy, Comparator<Entry>> =
-        mapOf(
-            SortingBy.Rating to compareBy<Entry> { it.entryData.rating }.reversed(), //TODO: sorting by title is the only one where the default makes sense to be descending... Not sure if this is the best solution though
-            SortingBy.Title to compareBy<Entry> { it.entryData.title?.lowercase() },
-            SortingBy.Rewatches to compareBy<Entry> { it.entryData.rewatches },
-            SortingBy.Year to compareBy({ it.entryData.releaseYear.toIntOrNull() ?: Int.MIN_VALUE }),
-            SortingBy.Length to compareBy { it.entryData.episodesTotal })
-
-    val defaultTiebreakerPriorities = listOf( // tiebreaker priority
+    val primary = ascending(primarySortBy).let {
+        if (sortType == SortingType.Descending) it.reversed() else it
+    }
+    val tiebreakerPriorities = listOf(
         SortingBy.Rating, SortingBy.Title, SortingBy.Rewatches, SortingBy.Year, SortingBy.Length
     )
+    val comparator = tiebreakerPriorities.filterNot { it == primarySortBy }.fold(primary) { order, by ->
+        val next = ascending(by)
+        order.then(if (by == SortingBy.Rating) next.reversed() else next)
+    }
+    return entries.sortedWith(comparator)
+}
 
-    val secondarySortBys = listOf(primarySortBy) + defaultTiebreakerPriorities.filterNot { it == primarySortBy }
-
-    val statusComparator = compareBy<Entry> { statusWeight(it.entryData.status) }.reversed()
-
-    val chainedComparator: Comparator<Entry> =
-        secondarySortBys.mapNotNull { comparators[it] }.fold(comparators[primarySortBy]) { acc, next ->
-            acc!!.thenComparing(next)
-        }!!
-
-    val finalComparator = if (sortType == SortingType.Ascending) chainedComparator
-    else chainedComparator.reversed()
-
-    return entries.sortedWith(finalComparator).sortedWith(statusComparator)
+@Composable
+private fun EntryQuickProgress(entry: Entry, forManga: Boolean, actions: QuickProgressActions) {
+    val data = entry.entryData
+    val unit = if (forManga) "chapter" else "episode"
+    var expanded by remember(data.trackingRevision, data.references) { mutableStateOf(false) }
+    var rows by remember(data.trackingRevision, data.references, expanded) { mutableStateOf<List<ReferenceEntity>?>(null) }
+    LaunchedEffect(expanded, data.trackingRevision, data.references) {
+        if (expanded) {
+            try {
+                rows = actions.parts(entry.id, data)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                rows = emptyList()
+            }
+        }
+    }
+    val change = actions.lastChange?.takeIf { it.entryId == entry.id }
+    val partKind = if (forManga) "Part" else "Season"
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (data.references.isEmpty()) {
+            TextButton(
+                onClick = { actions.increment(entry.id, data, null) },
+                enabled = !actions.busy && canIncrementProgress(data.episodesProgress, data.episodesTotal),
+            ) { Text("+1 entry $unit") }
+        } else {
+            Box {
+                TextButton(onClick = { expanded = true }, enabled = !actions.busy) { Text("+1 $unit…") }
+                DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
+                    data.references.forEachIndexed { index, reference ->
+                        val name = reference.note.trim().ifEmpty { reference.name.trim() }
+                        val label = "$partKind ${index + 1}" + if (name.isNotEmpty()) " · $name" else ""
+                        val row = rows?.getOrNull(index)
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val total = reference.total?.takeIf { it > 0 }?.toString() ?: "?"
+                                    Text("${reference.progress ?: 0} / $total ${unit}s")
+                                }
+                            },
+                            onClick = {
+                                expanded = false
+                                if (row != null) actions.increment(entry.id, data, row)
+                            },
+                            enabled = !actions.busy && row != null &&
+                                canIncrementProgress(reference.progress, reference.total),
+                        )
+                    }
+                    when {
+                        rows == null -> Text("Loading progress…", Modifier.padding(8.dp))
+                        rows?.size != data.references.size -> Text("Progress unavailable. Reopen to retry.", Modifier.padding(8.dp))
+                    }
+                }
+            }
+        }
+        if (change != null) {
+            val scope = if (change.partId == null) "Entry" else partKind
+            Text("$scope progress: ${change.progress}", style = Typography.bodySmall)
+            TextButton(onClick = actions::undo, enabled = !actions.busy) { Text("Undo") }
+        }
+    }
 }
 
 @Composable
 private fun FilterInfo(
-    forManga: Boolean,
-    filterState: AnimeFilterState,
+    filteredCount: Int,
+    hiddenCount: Int,
     onClearFilters: () -> Unit
 ) {
-    val allEntries = EntriesController.entries
-    val currentEntryType = if (forManga) EntryType.Manga else EntryType.Anime
-    val entriesOfCurrentType = allEntries.filter { it.entryData.type == currentEntryType }
-    val filteredEntries = entriesOfCurrentType.filter { it.matchesFilter(filterState.filterData) }
-    val hiddenCount = entriesOfCurrentType.size - filteredEntries.size
-
     if (hiddenCount > 0) {
-        val entryWord = if (filteredEntries.size == 1) "entry" else "entries"
+        val entryWord = if (filteredCount == 1) "entry" else "entries"
         val hiddenWord = if (hiddenCount == 1) "entry" else "entries"
         Text(
-            "Showing ${filteredEntries.size} $entryWord. $hiddenCount $hiddenWord hidden.",
-            color = Color.Gray,
-            modifier = Modifier.padding(start = 12.dp)
+            "Filters match $filteredCount $entryWord. $hiddenCount $hiddenWord hidden.",
+            color = Color.Gray
         )
         Button(
             onClick = onClearFilters,
-            modifier = Modifier.height(32.dp).padding(start = 8.dp)
+            modifier = Modifier.height(48.dp)
         ) {
-            Text("Clear filters", fontSize = TextUnit.Unspecified)
+            Text("Clear filters")
         }
     }
 }
@@ -340,8 +439,10 @@ private fun EntryGrid(
     cardWidth: Dp,
     cardSpacing: Dp,
     groupByStatus: Boolean,
+    searching: Boolean,
     onEdit: (Int) -> Unit,
     onDelete: (Int) -> Unit,
+    quickProgress: QuickProgressActions,
     filterState: AnimeFilterState,
     forManga: Boolean
 ) {
@@ -360,13 +461,13 @@ private fun EntryGrid(
 
     statusesToDisplay.forEach { statusId ->
         val entriesForThisStatus = groupedEntries[statusId] ?: emptyList()
-        val isStatusExpanded = filterState.isStatusExpanded(statusId)
+        val isStatusExpanded = searching || filterState.isStatusExpanded(statusId)
         val hasFilteredEntries = entriesForThisStatus.isNotEmpty()
 
         if (hasFilteredEntries) {
             CardGroup(
-                statusId = statusId, onCollapseClicked = {
-                    filterState.toggleStatusExpanded(statusId)
+                statusId = statusId, onCollapseClicked = if (searching) null else {
+                    { filterState.toggleStatusExpanded(statusId) }
                 }, cardSpacing = cardSpacing, invisible = !groupByStatus, isExpanded = isStatusExpanded
             )
 
@@ -375,13 +476,18 @@ private fun EntryGrid(
                     Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(cardSpacing)) {
                         Spacer(Modifier.width(cardSpacing))
                         rowEntries.forEach { entry ->
-                            EntryCard(
-                                entry = entry,
-                                onEdit = { onEdit(entry.id) },
-                                onDelete = { onDelete(entry.id) },
-                                forManga = forManga,
-                                cardWidth = cardWidth
-                            )
+                            key(entry.id) {
+                                EntryCard(
+                                    entry = entry,
+                                    onEdit = { onEdit(entry.id) },
+                                    onDelete = { onDelete(entry.id) },
+                                    forManga = forManga,
+                                    cardWidth = cardWidth,
+                                    progressActions = {
+                                        EntryQuickProgress(entry, forManga, quickProgress)
+                                    }
+                                )
+                            }
                             Spacer(Modifier.width(cardSpacing))
                         }
                         repeat(columns - rowEntries.size) { Spacer(Modifier.width(cardWidth + cardSpacing)) }

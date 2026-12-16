@@ -1,0 +1,123 @@
+name: Desktop CI
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  desktop:
+    name: Desktop / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Linux x86_64
+            runner: ubuntu-24.04
+            artifact: linux-x86_64
+          - platform: macOS Intel
+            runner: macos-15-intel
+            artifact: macos-x86_64
+          - platform: macOS Apple Silicon
+            runner: macos-15
+            artifact: macos-arm64
+          - platform: Windows x86_64
+            runner: windows-2025
+            artifact: windows-x86_64
+
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: '21'
+          # Reuse dependencies and the wrapper per OS/architecture; cold runners can hit Maven Central limits.
+          cache: gradle
+
+      # The configured Gradle target emits app images on Linux/macOS, and MSI/EXE on Windows.
+      - name: Test and build a native app image (Linux/macOS)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          build=(./gradlew --no-daemon --console=plain :composeApp:desktopTest :composeApp:packageDistributionForCurrentOS)
+          log="$RUNNER_TEMP/desktop-build.log"
+          if "${build[@]}" 2>&1 | tee "$log"; then
+            exit 0
+          fi
+          if ! grep -Fq 'Received status code 429 from server' "$log"; then
+            exit 1
+          fi
+          echo 'Dependency repository rate limited the build; retrying once after a cooldown.'
+          sleep 90
+          "${build[@]}"
+
+      - name: Test and package desktop (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: gradlew.bat --no-daemon :composeApp:desktopTest :composeApp:packageDistributionForCurrentOS
+
+      - name: Archive the runnable bundle
+        if: runner.os != 'Windows'
+        shell: pwsh
+        env:
+          ARTIFACT_TARGET: ${{ matrix.artifact }}
+        run: |
+          $appDir = 'composeApp/build/compose/binaries/main/app'
+          $bundles = @(Get-ChildItem -LiteralPath $appDir -Directory)
+          if ($bundles.Count -ne 1) { throw "Expected one application bundle in $appDir" }
+          New-Item -ItemType Directory -Force desktop-artifacts | Out-Null
+          $archive = "desktop-artifacts/AniBeaver-$env:ARTIFACT_TARGET.tar.gz"
+          # Tar preserves launcher permissions and bundle symlinks on Unix.
+          tar -czf $archive -C $appDir -- $bundles[0].Name
+          if ($LASTEXITCODE -ne 0) { throw 'Could not archive the application bundle' }
+
+      - name: Upload the runnable bundle
+        if: runner.os != 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AniBeaver-${{ matrix.artifact }}-${{ github.sha }}
+          path: desktop-artifacts/AniBeaver-${{ matrix.artifact }}.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Check Windows installer outputs
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          foreach ($extension in @('msi', 'exe')) {
+            $directory = "composeApp/build/compose/binaries/main/$extension"
+            $files = @(Get-ChildItem -LiteralPath $directory -Filter "*.$extension" -File)
+            if ($files.Count -ne 1 -or $files[0].Length -eq 0) {
+              throw "Expected one nonempty .$extension installer in $directory"
+            }
+          }
+
+      - name: Upload Windows installers
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: AniBeaver-${{ matrix.artifact }}-${{ github.sha }}
+          path: |
+            composeApp/build/compose/binaries/main/exe/*.exe
+            composeApp/build/compose/binaries/main/msi/*.msi
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Upload failed desktop test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: desktop-test-report-${{ matrix.artifact }}-${{ github.sha }}
+          path: composeApp/build/reports/tests/desktopTest/
+          if-no-files-found: ignore
+          retention-days: 14

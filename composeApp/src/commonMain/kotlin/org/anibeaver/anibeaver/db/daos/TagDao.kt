@@ -9,11 +9,17 @@ import org.anibeaver.anibeaver.db.relations.AnimeEntryWithTags
 
 @Dao
 interface TagDao {
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertTag(tag: TagEntity): Long
+    @Insert
+    suspend fun insertTag(tag: TagEntity)
 
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertTags(tags: List<TagEntity>): List<Long>
+    @RawQuery
+    suspend fun readTagIdSequence(query: RoomRawQuery): Long?
+
+    @Upsert
+    suspend fun upsertTag(tag: TagEntity)
+
+    @Upsert
+    suspend fun upsertTags(tags: List<TagEntity>)
 
     @Transaction
     @Query("SELECT * FROM TagEntity")
@@ -48,5 +54,14 @@ interface TagDao {
 
     @Delete
     suspend fun deleteTag(tag: TagEntity)
+
+    @Query("DELETE FROM TagEntity WHERE id = :id")
+    suspend fun deleteTagById(id: Int)
+
+    @Query("DELETE FROM TagEntity")
+    suspend fun deleteAllTags()
+
+    @Query("UPDATE TagEntity SET name = :name, color = :color, type = :type WHERE id = :id")
+    suspend fun updateTagDetails(id: Int, name: String, color: String, type: TagType): Int
 }
 

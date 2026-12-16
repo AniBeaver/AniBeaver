@@ -1,0 +1,266 @@
+@file:OptIn(
+    androidx.compose.ui.ExperimentalComposeUiApi::class,
+    androidx.compose.ui.InternalComposeUiApi::class,
+    androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi::class,
+)
+
+package org.anibeaver.anibeaver.ui
+
+import androidx.compose.material3.windowsizeclass.WindowSizeClass
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.asComposeCanvas
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEvent
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.platform.PlatformContext
+import androidx.compose.ui.scene.CanvasLayersComposeScene
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.LifecycleRegistry
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.navigation.compose.rememberNavController
+import androidx.room.Room
+import androidx.room.RoomDatabase
+import io.github.vinceglb.filekit.FileKit
+import kotlinx.coroutines.Dispatchers
+import org.anibeaver.anibeaver.App
+import org.anibeaver.anibeaver.core.EntriesController
+import org.anibeaver.anibeaver.core.datastructures.EntryData
+import org.anibeaver.anibeaver.core.datastructures.EntryType
+import org.anibeaver.anibeaver.db.AppDatabase
+import org.jetbrains.skia.Surface
+import org.koin.core.context.startKoin
+import org.koin.core.context.stopKoin
+import org.koin.dsl.module
+import java.awt.Canvas
+import java.awt.event.KeyEvent as AwtKeyEvent
+import javax.swing.SwingUtilities
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class CommandPaletteTest {
+    @Test
+    fun ctrlKOpensPaletteWithFocusedInputAtStartup() = withApp {
+        press(Key.K, ctrl = true)
+        assertText("Command palette")
+        assertFocusedField("Search commands and titles")
+    }
+
+    @Test
+    fun metaKFromLibrarySearchOpensPaletteAndEscapeRestoresSearchFocus() = withApp {
+        focusField("Search titles")
+        press(Key.K, meta = true)
+        assertFocusedField("Search commands and titles")
+        press(Key.Escape)
+        assertNoText("Command palette")
+        assertFocusedField("Search titles")
+    }
+
+    @Test
+    fun arrowKeysChooseAmongLocalTitlesFromBothLibraries() = withApp {
+        press(Key.K, ctrl = true)
+        type("starry")
+        assertText("Starry Evening")
+        assertText("Starry Night")
+        press(Key.DirectionDown)
+        press(Key.DirectionUp)
+        assertSelected("Starry Evening")
+        press(Key.DirectionDown)
+        assertSelected("Starry Night")
+        press(Key.Enter)
+        assertNoText("Command palette")
+        assertText("Edit manga entry")
+        assertFieldValue("Manga name", "Starry Night")
+    }
+
+    @Test
+    fun navigationAndManualAddRunFromThePalette() = withApp {
+        press(Key.K, ctrl = true)
+        type("go to manga")
+        press(Key.Enter)
+        assertNoText("Command palette")
+        finishNavigationTransition()
+        assertText("Starry Night")
+        press(Key.K, ctrl = true)
+        type("new anime")
+        press(Key.NumPadEnter)
+        assertText("Add anime manually")
+    }
+
+    @Test
+    fun editorKeepsFocusAndKeyboardInputWhenPaletteShortcutIsPressed() = withApp {
+        clickDescription("Create new entry")
+        focusField("Anime Name")
+        press(Key.K, ctrl = true)
+        press(Key.K, meta = true)
+        assertNoText("Command palette")
+        assertFocusedField("Anime Name")
+        type("draft")
+        assertFieldValue("Anime Name", "draft")
+    }
+
+    @Test
+    fun libraryCardEditorKeepsTheShortcutInItsOwnFocusLayer() = withApp {
+        clickDescription("Edit")
+        focusField("Anime Name")
+        assertFieldValue("Anime Name", "Starry Evening")
+        // Control+K may delete text to the end of the line in a macOS editor.
+        // The palette must not intercept it, but the editor owns its effect.
+        press(Key.K, ctrl = true)
+        assertNoText("Command palette")
+        assertFocusedField("Anime Name")
+        press(Key.K, meta = true)
+        assertNoText("Command palette")
+        assertFocusedField("Anime Name")
+    }
+
+    @Test
+    fun enterDoesNothingOnEmptyResultsAndReopeningResetsTheQuery() = withApp {
+        press(Key.K, ctrl = true)
+        type("missing")
+        press(Key.Enter)
+        assertText("No matching commands or titles.")
+        press(Key.Escape)
+        press(Key.K, ctrl = true)
+        assertFocusedField("Search commands and titles")
+        assertFieldValue("Search commands and titles", "")
+    }
+
+    @Test
+    fun selectingOffscreenResultScrollsItIntoViewInACompactWindow() = withApp(width = 400, height = 400) {
+        repeat(12) { index ->
+            EntriesController.addEntry(20 + index, EntryData(title = "Archive ${index.toString().padStart(2, '0')}"))
+        }
+        press(Key.K, ctrl = true)
+        type("archive")
+        repeat(11) { press(Key.DirectionDown) }
+        assertText("Archive 11")
+        assertSelected("Archive 11")
+        assertFocusedField("Search commands and titles")
+        press(Key.Enter)
+        assertText("Edit anime entry")
+    }
+}
+
+private fun withApp(width: Int = 900, height: Int = 700, test: PaletteScene.() -> Unit) {
+    FileKit.init(appId = "AniBeaver-CommandPaletteTest")
+    startKoin { modules(module { single<RoomDatabase.Builder<AppDatabase>> { Room.inMemoryDatabaseBuilder<AppDatabase>() } }) }
+    try {
+        EntriesController.clearAllEntries()
+        EntriesController.addEntry(1, EntryData(title = "Starry Evening"))
+        EntriesController.addEntry(2, EntryData(title = "Starry Night", type = EntryType.Manga))
+        SwingUtilities.invokeAndWait { PaletteScene(width, height).use(test) }
+    } finally {
+        EntriesController.clearAllEntries()
+        stopKoin()
+    }
+}
+
+private class PaletteScene(width: Int, height: Int) : AutoCloseable {
+    private val lifecycleOwner = object : LifecycleOwner {
+        override val lifecycle = LifecycleRegistry(this).apply {
+            currentState = Lifecycle.State.RESUMED
+        }
+    }
+    private val viewModelStore = ViewModelStore()
+    private val owners = mutableListOf<SemanticsOwner>()
+    private val scene = CanvasLayersComposeScene(
+        size = IntSize(width, height), coroutineContext = Dispatchers.Unconfined,
+        platformContext = object : PlatformContext by PlatformContext.Empty {
+            override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
+                override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) { owners += semanticsOwner }
+                override fun onSemanticsOwnerRemoved(semanticsOwner: SemanticsOwner) { owners -= semanticsOwner }
+                override fun onSemanticsChange(semanticsOwner: SemanticsOwner) = Unit
+                override fun onLayoutChange(semanticsOwner: SemanticsOwner, semanticsNodeId: Int) = Unit
+            }
+        }
+    )
+    private val surface = Surface.makeRasterN32Premul(width, height)
+    private val keyboardSource = Canvas()
+    private var time = 0L
+
+    init {
+        scene.setContent {
+            val navController = rememberNavController()
+            DisposableEffect(navController) {
+                navController.setViewModelStore(viewModelStore)
+                onDispose { viewModelStore.clear() }
+            }
+            CompositionLocalProvider(LocalLifecycleOwner provides lifecycleOwner) {
+                App(
+                    navController = navController,
+                    activityKiller = {},
+                    windowSizeClass = WindowSizeClass.calculateFromSize(DpSize(width.dp, height.dp)),
+                )
+            }
+        }
+        render()
+    }
+
+    fun finishNavigationTransition() = render(frames = 60)
+
+    private fun render(frames: Int = 5) = repeat(frames) {
+        time += 16_000_000L
+        scene.render(surface.canvas.asComposeCanvas(), time)
+    }
+
+    fun press(key: Key, ctrl: Boolean = false, meta: Boolean = false) {
+        scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl, isMetaPressed = meta))
+        render()
+        scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isCtrlPressed = ctrl, isMetaPressed = meta))
+        render()
+    }
+
+    fun type(text: String) = text.forEach { char ->
+        val event = AwtKeyEvent(keyboardSource, AwtKeyEvent.KEY_TYPED, time, 0, AwtKeyEvent.VK_UNDEFINED, char)
+        scene.sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.Unknown, char.code, nativeEvent = event))
+        render()
+    }
+
+    private fun nodes() = owners.last().getAllSemanticsNodes(mergingEnabled = true)
+    private fun SemanticsNode.hasText(label: String) = config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
+
+    fun assertText(label: String) {
+        assertTrue(nodes().any { it.hasText(label) && it.boundsInRoot.width > 0 && it.boundsInRoot.height > 0 }, "Missing $label")
+    }
+
+    fun assertNoText(label: String) {
+        assertFalse(owners.any { owner -> owner.getAllSemanticsNodes(mergingEnabled = false).any { it.hasText(label) } }, "Unexpected $label")
+    }
+
+    private fun field(label: String) = nodes().first { it.hasText(label) && it.config.contains(SemanticsActions.SetText) }
+
+    fun focusField(label: String) {
+        assertTrue(field(label).config[SemanticsActions.RequestFocus].action!!.invoke())
+        render()
+    }
+
+    fun assertFieldValue(label: String, value: String) = assertEquals(value, field(label).config[SemanticsProperties.EditableText].text)
+
+    fun assertSelected(label: String) {
+        assertTrue(nodes().any { it.hasText(label) && it.config.getOrNull(SemanticsProperties.Selected) == true }, "Not selected: $label")
+    }
+
+    fun clickDescription(label: String) {
+        val node = nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
+        assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
+        render()
+    }
+
+    fun assertFocusedField(label: String) {
+        assertTrue(nodes().any { it.hasText(label) && it.config.contains(SemanticsActions.SetText) && it.config.getOrNull(SemanticsProperties.Focused) == true }, "Field not focused: $label")
+    }
+
+    override fun close() {
+        scene.close()
+        surface.close()
+    }
+}

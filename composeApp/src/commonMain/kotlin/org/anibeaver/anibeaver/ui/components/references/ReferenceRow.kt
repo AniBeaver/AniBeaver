@@ -19,6 +19,8 @@ import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
 import org.anibeaver.anibeaver.api.ApiHandler
 import org.anibeaver.anibeaver.api.RequestType
 import org.anibeaver.anibeaver.api.ValueSetter
@@ -45,20 +47,22 @@ fun ReferenceRow(
     onAlIdAndNameChange: ((String, String) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
-    var selectedName by remember(alId, cachedName) { mutableStateOf(cachedName) }
-    var hasFetchedName by remember(alId, cachedName) { mutableStateOf(cachedName.isNotEmpty()) }
+    val mediaType = if (forManga) "MANGA" else "ANIME"
+    var selectedName by remember(alId, cachedName, mediaType) { mutableStateOf(cachedName) }
+    var hasFetchedName by remember(alId, cachedName, mediaType) { mutableStateOf(cachedName.isNotEmpty()) }
     val apiHandler: ApiHandler = GlobalContext.get().get()
     val focusManager = LocalFocusManager.current
 
-    LaunchedEffect(alId, cachedName) {
+    LaunchedEffect(alId, cachedName, mediaType) {
         if (cachedName.isNotEmpty()) {
             selectedName = cachedName
             hasFetchedName = true
         } else if (alId.isNotBlank() && idIsValid(alId) && !hasFetchedName) {
             try {
                 apiHandler.makeRequest(
-                    variables = mapOf("mediaId" to alId),
+                    variables = mapOf("mediaId" to alId, "type" to mediaType),
                     valueSetter = ValueSetter { mediaQuery: MediaQuery ->
+                        ensureActive()
                         val name = mediaQuery.data.media.title.english
                             ?: ""  //TODO: not only the english name! But how to decide which?
                         selectedName = name
@@ -67,7 +71,10 @@ fun ReferenceRow(
                     },
                     requestType = RequestType.MEDIA
                 )
+            } catch (e: CancellationException) {
+                throw e
             } catch (_: Exception) {
+                ensureActive()
                 selectedName = ""
                 hasFetchedName = true
             }
@@ -128,7 +135,7 @@ fun ReferenceRow(
                     onNameChange(name)
                 }
             },
-            type = if (forManga) "MANGA" else "ANIME"
+            type = mediaType
         )
         Box(
             modifier = Modifier.width(56.dp).align(Alignment.CenterVertically),
@@ -145,7 +152,7 @@ fun ReferenceRow(
                     text = "Link",
                     color = Color(0xFF1976D2),
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { uriHandler.openUri("https://anilist.co/anime/$alId") }
+                    modifier = Modifier.clickable { uriHandler.openUri("https://anilist.co/${mediaType.lowercase()}/$alId") }
                 )
 
                 else -> Text("Illegal", color = Color.Red, fontWeight = FontWeight.Bold)

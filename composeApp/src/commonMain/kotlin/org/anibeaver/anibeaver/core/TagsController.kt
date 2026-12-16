@@ -5,8 +5,10 @@ import androidx.compose.runtime.snapshots.SnapshotStateList
 import org.anibeaver.anibeaver.core.datastructures.Tag
 import org.anibeaver.anibeaver.core.datastructures.TagType
 
+internal class TagIdExhaustedException : IllegalStateException("Tag ID space exhausted.")
+
 object TagsController {
-    private var nextId = 1
+    private var nextId = 1L
     private val _tags = mutableStateListOf<Tag>()
     val tags: SnapshotStateList<Tag> get() = _tags
 
@@ -22,12 +24,16 @@ object TagsController {
         return _tags.find { it.name == name && it.type == type }?.id ?: -1
     }
 
+    internal fun reserveId(afterId: Long = 0): Int {
+        if (afterId >= Int.MAX_VALUE || nextId > Int.MAX_VALUE) throw TagIdExhaustedException()
+        nextId = maxOf(nextId, afterId + 1)
+        return (nextId++).toInt()
+    }
+
     fun addTag(name: String, color: String, type: TagType, idOverride: Int? = null): Int {
-        val assignedId = idOverride ?: nextId
+        val assignedId = idOverride ?: reserveId()
         if (idOverride != null) {
-            nextId = maxOf(nextId, idOverride + 1)
-        } else {
-            nextId++
+            nextId = maxOf(nextId, idOverride.toLong() + 1)
         }
         val tag = Tag(name, color, type, assignedId)
         _tags.add(tag)
@@ -39,7 +45,7 @@ object TagsController {
         tags.forEach { tag ->
             if (_tags.any { it.id == tag.id }) return@forEach
             _tags.add(tag)
-            nextId = maxOf(nextId, tag.id + 1)
+            nextId = maxOf(nextId, tag.id.toLong() + 1)
         }
     }
 
@@ -55,8 +61,7 @@ object TagsController {
 
     fun clear() {
         _tags.clear()
-        nextId = 1
-        Tag.clearTypeCache()
+        nextId = 1L
     }
 
     fun updateTag(id: Int, name: String, color: String, type: TagType) {

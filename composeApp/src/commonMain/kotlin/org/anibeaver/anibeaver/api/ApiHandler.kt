@@ -10,10 +10,18 @@ import io.ktor.http.*
 import io.ktor.serialization.kotlinx.json.*
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.decodeFromJsonElement
 import org.anibeaver.anibeaver.api.jsonStructures.*
 import kotlin.reflect.KClass
 
-class ApiHandler(val apiAuthorizationHandler: ApiAuthorizationHandler) {
+class ApiHandler internal constructor(
+    val apiAuthorizationHandler: ApiAuthorizationHandler,
+    private val endpointUrl: String,
+) {
+    constructor(apiAuthorizationHandler: ApiAuthorizationHandler) : this(apiAuthorizationHandler, "https://graphql.anilist.co")
 
     val client: HttpClient? = HttpClient(CIO) {
         engine {
@@ -99,49 +107,70 @@ class ApiHandler(val apiAuthorizationHandler: ApiAuthorizationHandler) {
         valueSetter: ValueSetter<T>,
         requestType: RequestType
     ) {
-        try {
-            val response: HttpResponse = makeManualRequest(
-                query = requestType.query,
-                variables = variables
-            )
-            check(isValidResponse(response)) { "Invalid Http Response: " + response.status.toString() }
-            val jsonBody: T = response.body()
-            valueSetter.callValueSet(jsonBody)
-        } catch (e: kotlinx.coroutines.CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            println("Api request failed with following error:")
-            println(e.toString())
-            throw e
+        valueSetter.callValueSet(publicLookupJson.decodeFromJsonElement<T>(publicLookupBody(requestType, variables)))
+    }
+
+    @PublishedApi
+    internal suspend fun publicLookupBody(requestType: RequestType, variables: Map<String, String>): JsonObject {
+        val intVariables = when (requestType) {
+            RequestType.PAGE -> setOf("page", "perPage")
+            RequestType.MEDIA -> setOf("mediaId")
+            RequestType.AUTOFILL_MEDIA -> setOf("id")
+            else -> emptySet()
         }
+        val response = postGraphQL(requestType.query, JsonObject(variables.mapValues { (key, value) ->
+            if (key in intVariables) JsonPrimitive(value.toInt()) else JsonPrimitive(value)
+        }), endpointUrl, accessToken = null)
+        check(isValidResponse(response)) { "AniList lookup failed (HTTP ${response.status.value})." }
+        val body = response.bodyAsText()
+        val payload = publicLookupJson.parseToJsonElement(body) as? JsonObject
+            ?: error("Invalid AniList lookup response.")
+        val errors = payload["errors"]
+        check(errors == null || (errors is JsonArray && errors.isEmpty())) { "AniList returned lookup errors." }
+        val mediaIdKey = when (requestType) {
+            RequestType.MEDIA -> "mediaId"
+            RequestType.AUTOFILL_MEDIA -> "id"
+            else -> null
+        }
+        if (mediaIdKey != null) {
+            val media = (payload["data"] as? JsonObject)?.get("Media") as? JsonObject
+            check(media != null && media["type"] == JsonPrimitive(variables.getValue("type")) &&
+                media["id"] == JsonPrimitive(variables.getValue(mediaIdKey).toInt())) {
+                "AniList returned a different media item."
+            }
+        }
+        return payload
     }
 
     suspend fun makeManualRequest(
         query: String = "",
         variables: Map<String, String>,
-        url: String = "https://graphql.anilist.co",
+        url: String = endpointUrl,
         accessToken: String? = null
     ): HttpResponse {
         require(query != null) { "Null was passed as query" }
         require(!query.isEmpty()) { "An empty String has been passed as query" }
         require(isValidQuery(query)) { "An invalid query has been passed" }
-        require(client != null) { "Client was null while trying to make a Api request." }
         require(variables.size != 0) { "No variables were passed" }
+        return postGraphQL(query, JsonObject(variables.mapValues { JsonPrimitive(it.value) }), url, accessToken)
+    }
 
-        val response = client.post(url) {
-            contentType(ContentType.Application.Json)
-            if (accessToken != null) {
-                header("Authorization", "Bearer " + accessToken)
-            }
-            setBody(
-                GraphQLRequest(
-                    query = query.trimIndent(),
-                    variables = variables
-                )
-            )
+    private suspend fun postGraphQL(
+        query: String,
+        variables: JsonObject,
+        url: String,
+        accessToken: String?,
+    ): HttpResponse = checkNotNull(client).post(url) {
+        contentType(ContentType.Application.Json)
+        if (accessToken != null) {
+            header("Authorization", "Bearer " + accessToken)
         }
-
-        return response
+        setBody(
+            GraphQLRequest(
+                query = query.trimIndent(),
+                variables = variables
+            )
+        )
     }
 
     private fun isValidQuery(query: String): Boolean {
@@ -166,10 +195,13 @@ class ApiHandler(val apiAuthorizationHandler: ApiAuthorizationHandler) {
     }
 }
 
+@PublishedApi
+internal val publicLookupJson = Json { ignoreUnknownKeys = true }
+
 @Serializable
 data class GraphQLRequest(
     val query: String,
-    val variables: Map<String, String>
+    val variables: JsonObject
 )
 
 class ValueSetter<T>(val callValueSet: (T) -> Unit)
@@ -198,9 +230,10 @@ enum class RequestType(val query: String, val associateClass: KClass<*>) {
     ),
     MEDIA(
         query = """
-            query Media(${'$'}mediaId: Int, ${'$'}type: MediaType, ${'$'}tag: String, ${'$'}search: String) {
-                Media(id: ${'$'}mediaId, type: ${'$'}type, tag: ${'$'}tag, search: ${'$'}search) {
+            query Media(${'$'}mediaId: Int!, ${'$'}type: MediaType!) {
+                Media(id: ${'$'}mediaId, type: ${'$'}type) {
                     id
+                    type
                     title {
                         english
                     }
@@ -211,12 +244,11 @@ enum class RequestType(val query: String, val associateClass: KClass<*>) {
             }""",
         associateClass = MediaQuery::class
     ),
-    //TODO: filter manga away from anime and such! Autofill doesn't recognize difference between the ids
-
     AUTOFILL_MEDIA(
         query = """
-            query (${'$'}id: Int) {
-            Media (id: ${'$'}id) {
+            query (${'$'}id: Int!, ${'$'}type: MediaType!) {
+            Media(id: ${'$'}id, type: ${'$'}type) {
+                id
                 meanScore
                 bannerImage
                 airingSchedule {
@@ -225,6 +257,7 @@ enum class RequestType(val query: String, val associateClass: KClass<*>) {
                     }
                 }
                 seasonYear
+                startDate { year }
                 duration
                 episodes
                 chapters

@@ -17,7 +17,7 @@ import org.anibeaver.anibeaver.core.datastructures.Status
 fun CardGroup(
     statusId: Int,
     invisible: Boolean,
-    onCollapseClicked: () -> Unit,
+    onCollapseClicked: (() -> Unit)?,
     cardSpacing: Dp,
     isExpanded: Boolean = true
 ) {
@@ -31,11 +31,11 @@ fun CardGroup(
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
         Row(
-            modifier = Modifier.clickable(onClick = onCollapseClicked),
+            modifier = if (onCollapseClicked == null) Modifier else Modifier.clickable(onClick = onCollapseClicked),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(
+            if (onCollapseClicked != null) Text(
                 text = if (isExpanded) "▼" else "▶",
                 fontSize = 14.sp,
                 color = androidx.compose.ui.graphics.Color.Gray
@@ -47,7 +47,7 @@ fun CardGroup(
             )
         }
 
-        TextButton( //TODO: button might not be needed anymore
+        if (onCollapseClicked != null) TextButton(
 
             onClick = onCollapseClicked,
             modifier = Modifier.height(32.dp).width(100.dp)

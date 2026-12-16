@@ -25,7 +25,7 @@ class Entry internal constructor(
             return false
         } //FIXME: for now, 0 year means undefined, so true for all filters - but maybe add better constraints (UI/core)
 
-        val minRating: Float = (filterData.minRating ?: -1) as Float
+        val minRating = filterData.minRating ?: -Float.MAX_VALUE
         val maxRating = filterData.maxRating ?: Float.MAX_VALUE
         if (entryData.rating < minRating || entryData.rating > maxRating) return false
 
@@ -44,7 +44,7 @@ class Entry internal constructor(
     }
 }
 
-class EntryData internal constructor(
+data class EntryData internal constructor(
     val title: String? = "",
     val releaseYear: String = "2000",
     val studioIds: List<Int> = emptyList(),
@@ -61,8 +61,19 @@ class EntryData internal constructor(
     val episodesTotal: Int = 0,
     val episodesProgress: Int = 0,
     val rewatches: Int = 0,
-    val type: EntryType = EntryType.Anime
+    val type: EntryType = EntryType.Anime,
+    internal val trackingRevision: String? = null,
 )
+
+internal fun EntryData.withTagMembership(id: Int, type: TagType?): EntryData = copy(
+    tagIds = tagIds.filterNot { it == id },
+    genreIds = genreIds.reassignTag(id, type == TagType.GENRE),
+    studioIds = studioIds.reassignTag(id, type == TagType.STUDIO),
+    authorIds = authorIds.reassignTag(id, type == TagType.AUTHOR),
+)
+
+private fun List<Int>.reassignTag(id: Int, include: Boolean): List<Int> =
+    filterNot { it == id }.let { if (include) it + id else it }
 
 enum class EntryType(val id: Int) {
     Anime(0),

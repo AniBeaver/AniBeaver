@@ -1,6 +1,7 @@
 package org.anibeaver.anibeaver.ui.components.tag_chips
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardActions
@@ -9,8 +10,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.key.*
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -35,6 +35,7 @@ fun TagChipInput(
 ) {
     var input by remember { mutableStateOf("") }
     var textFieldWidth by remember { mutableStateOf(0) }
+    var textFieldHeight by remember { mutableStateOf(0) }
     val density = LocalDensity.current
     Column(modifier) {
         FlowRow(
@@ -54,14 +55,33 @@ fun TagChipInput(
         }
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(modifier = Modifier.weight(1f)) {
-                val focusRequester = remember { FocusRequester() }
+                val query = input.trim()
+                val suggestions = if (query.isEmpty()) emptyList() else TagsController.tags
+                    .filter { it.type == tagType && it.id !in tags && it.name.contains(query, ignoreCase = true) }
+                    .sortedBy { !it.name.startsWith(query, ignoreCase = true) }
+                    .take(6)
+                var focused by remember { mutableStateOf(false) }
+                var dismissed by remember(input) { mutableStateOf(false) }
+                var selected by remember(input) { mutableIntStateOf(0) }
+                val expanded = focused && !dismissed && suggestions.isNotEmpty()
+                val active = selected.coerceIn(0, (suggestions.size - 1).coerceAtLeast(0))
 
-                val suggestions =
-                    if (input.isNotBlank() && TagsController.tags.any { it.type == tagType && it.id !in tags }) {
-                        TagsController.tags
-                            .filter { it.type == tagType && it.id !in tags }
-                            .filter { it.name.contains(input, ignoreCase = true) }
-                    } else emptyList()
+                fun accept(index: Int) {
+                    onTagsChange(tags + suggestions[index].id)
+                    input = ""
+                }
+
+                fun submit(): Boolean {
+                    if (expanded) {
+                        accept(active)
+                        return true
+                    }
+                    val create = onCreateTagClick ?: return false
+                    if (query.isEmpty() || dismissed) return false
+                    create(query)
+                    input = ""
+                    return true
+                }
 
                 OutlinedTextField(
                     value = input,
@@ -76,48 +96,36 @@ fun TagChipInput(
                         .fillMaxWidth()
                         .onGloballyPositioned { coordinates ->
                             textFieldWidth = coordinates.size.width
+                            textFieldHeight = coordinates.size.height
                         }
-                        .focusRequester(focusRequester)
-                        .onKeyEvent { keyEvent ->
-                            if (keyEvent.type == KeyEventType.KeyDown) {
-                                when (keyEvent.key) {
-                                    Key.Tab -> {
-                                        if (keyEvent.isShiftPressed) {
-                                            false // Let default behavior handle Shift+Tab
-                                        } else if (suggestions.isNotEmpty()) {
-                                            onTagsChange(tags + suggestions.first().id)
-                                            input = ""
-                                            true
-                                        } else false
-                                    }
-
-                                    Key.Enter -> {
-                                        if (input.isNotBlank() && onCreateTagClick != null) {
-                                            onCreateTagClick(input)
-                                            input = ""
-                                            true
-                                        } else false
-                                    }
-
-                                    else -> false
+                        .onFocusChanged { focused = it.isFocused }
+                        .onPreviewKeyEvent { event ->
+                            if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
+                                return@onPreviewKeyEvent false
+                            }
+                            when {
+                                event.key == Key.Enter || event.key == Key.NumPadEnter -> submit()
+                                event.key == Key.Tab && expanded && !event.isShiftPressed -> { accept(active); true }
+                                event.key == Key.DirectionDown && expanded && !event.isShiftPressed -> {
+                                    selected = (active + 1) % suggestions.size
+                                    true
                                 }
-                            } else false
+                                event.key == Key.DirectionUp && expanded && !event.isShiftPressed -> {
+                                    selected = (active + suggestions.size - 1) % suggestions.size
+                                    true
+                                }
+                                event.key == Key.Escape && expanded -> { dismissed = true; true }
+                                else -> false
+                            }
                         },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                    keyboardActions = KeyboardActions(
-                        onDone = {
-                            if (input.isNotBlank() && onCreateTagClick != null) {
-                                onCreateTagClick(input)
-                                input = ""
-                            }
-                        }
-                    )
+                    keyboardActions = KeyboardActions(onDone = { submit() }),
                 )
-                if (suggestions.isNotEmpty()) {
+                if (expanded) {
                     Popup(
                         alignment = Alignment.TopStart,
-                        offset = IntOffset(0, 100),
-                        onDismissRequest = {}
+                        offset = IntOffset(0, textFieldHeight),
+                        onDismissRequest = { dismissed = true }
                     ) {
                         Surface(
                             tonalElevation = 4.dp,
@@ -127,14 +135,12 @@ fun TagChipInput(
                                 .width(with(density) { textFieldWidth.toDp() })
                         ) {
                             Column {
-                                suggestions.forEach { suggestion ->
+                                suggestions.forEachIndexed { index, suggestion ->
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .clickable {
-                                                onTagsChange(tags + suggestion.id)
-                                                input = ""
-                                            }
+                                            .background(if (index == active) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                                            .clickable { accept(index) }
                                             .padding(12.dp)
                                     ) {
                                         Text(
@@ -163,13 +169,13 @@ fun TagChipInput(
 
         LaunchedEffect(input) {
             val trimmed = input.trimEnd()
-            if ((trimmed.endsWith(",") || trimmed.endsWith(" ")) && trimmed.dropLast(1).isNotBlank()) {
+            if (trimmed.endsWith(",") && trimmed.dropLast(1).isNotBlank()) {
                 val newTag = trimmed.dropLast(1).trim()
-                val matchedTag = TagsController.tags.firstOrNull { it.name.equals(newTag, ignoreCase = true) }
+                val matchedTag = TagsController.tags.firstOrNull { it.type == tagType && it.name.equals(newTag, ignoreCase = true) }
                 if (matchedTag != null && matchedTag.id !in tags) {
                     onTagsChange(tags + matchedTag.id)
+                    input = ""
                 }
-                input = ""
             }
         }
     }

@@ -3,7 +3,6 @@ package org.anibeaver.anibeaver
 
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -17,35 +16,36 @@ import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import org.anibeaver.anibeaver.core.EntriesController
+import org.anibeaver.anibeaver.core.datastructures.EntryData
+import org.anibeaver.anibeaver.core.datastructures.EntryType
 import org.anibeaver.anibeaver.ui.AnimeViewModel
+import org.anibeaver.anibeaver.ui.CommandPalette
+import org.anibeaver.anibeaver.ui.EditorSaveResult
 import org.anibeaver.anibeaver.ui.EntriesScreen
 import org.anibeaver.anibeaver.ui.InfoScreen
+import org.anibeaver.anibeaver.ui.PaletteAction
 import org.anibeaver.anibeaver.ui.SettingsScreen
+import org.anibeaver.anibeaver.ui.commandPaletteShortcutModifier
 import org.anibeaver.anibeaver.ui.components.DialogPopupHost
+import org.anibeaver.anibeaver.ui.components.DialogState
 import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchOverlay
 import org.anibeaver.anibeaver.ui.layout.BottomNavBar
 import org.anibeaver.anibeaver.ui.layout.Sidebar
 import org.anibeaver.anibeaver.ui.modals.EditEntryPopup
 import org.anibeaver.anibeaver.ui.theme.AniBeaverTheme
-import org.anibeaver.anibeaver.ui.theme.getColorScheme
 import org.jetbrains.compose.ui.tooling.preview.Preview
 
 @Composable
 @Preview
 fun App(
     navController: NavHostController? = rememberNavController(),
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = true,
     activityKiller: () -> Unit,
     windowSizeClass: WindowSizeClass
 ) {
     if (navController == null) {
         return
-    }
-
-    val colors by remember(darkTheme) {
-        derivedStateOf {
-            getColorScheme(darkTheme)
-        }
     }
 
     val showSidebar by remember(windowSizeClass) {
@@ -75,19 +75,41 @@ fun App(
     var quickSearchForManga by remember { mutableStateOf(false) }
     var forceShowAutofill by remember { mutableStateOf(false) }
     var alIdToPass by remember { mutableStateOf("") }
+    var showCommandPalette by remember { mutableStateOf(false) }
+    var editingEntryId by remember { mutableStateOf<Int?>(null) }
+    var editorBase by remember { mutableStateOf<EntryData?>(null) }
+    var editorSaving by remember { mutableStateOf(false) }
+    var editorSaveResult by remember { mutableStateOf<EditorSaveResult?>(null) }
 
-    AniBeaverTheme(darkTheme = true) {
-        Scaffold { padding ->
+    fun closeEditor() {
+        showEntryPopup = false
+        forceShowAutofill = false
+        alIdToPass = ""
+        editingEntryId = null
+        editorBase = null
+        editorSaveResult = null
+    }
+
+    fun openEditor(forManga: Boolean, entryId: Int? = null, initial: EntryData? = null) {
+        editingEntryId = entryId
+        editorBase = initial
+        entryPopupForManga = forManga
+        showEntryPopup = true
+    }
+
+    AniBeaverTheme(darkTheme = darkTheme) {
+        Scaffold(
+            modifier = commandPaletteShortcutModifier(
+                enabled = !showCommandPalette && !showEntryPopup && !showQuickSearch && DialogState.currentDialog == null,
+                onOpen = { showCommandPalette = true },
+            ),
+        ) { padding ->
             Row {
                 if (showSidebar) {
                     Sidebar(
                         navController,
-                        colors,
-                        onCreateEntry = { forManga ->
-                            entryPopupForManga = forManga
-                            showEntryPopup = true
-                        },
-                        onQuickSearch = { forManga, onSelected ->
+                        onCreateEntry = { forManga -> openEditor(forManga) },
+                        onQuickSearch = { forManga, _ ->
                             quickSearchForManga = forManga
                             showQuickSearch = true
                         }
@@ -130,7 +152,7 @@ fun App(
                                 InfoScreen(paddingValues)
                             }
                             composable(route = Screens.Settings.name) {
-                                SettingsScreen(navController, sharedAnimeViewModel)
+                                SettingsScreen(sharedAnimeViewModel)
                             }
 //                            composable(route = Screens.Account.name) {
 //                                AccountScreen(paddingValues, windowSizeClass)
@@ -150,38 +172,57 @@ fun App(
 
             EditEntryPopup(
                 show = showEntryPopup,
-                onDismiss = {
-                    showEntryPopup = false
-                    forceShowAutofill = false
-                    alIdToPass = ""
-                },
+                onDismiss = { if (!editorSaving) closeEditor() },
                 onConfirm = { entryData ->
-                    sharedAnimeViewModel.upsertAnimeEntry(null, entryData)
-                    showEntryPopup = false
-                    forceShowAutofill = false
-                    alIdToPass = ""
+                    if (!editorSaving && editorSaveResult != EditorSaveResult.Conflict) {
+                        editorSaving = true
+                        editorSaveResult = null
+                        val draft = entryData.copy(trackingRevision = editorBase?.trackingRevision)
+                        sharedAnimeViewModel.upsertAnimeEntry(editingEntryId, draft) { result ->
+                            editorSaving = false
+                            editorSaveResult = result
+                            if (result == EditorSaveResult.Saved) closeEditor()
+                        }
+                    }
                 },
                 forceShowAutofillPopup = forceShowAutofill,
                 alIdToBePassed = alIdToPass,
-                initialValues = null,
-                forManga = entryPopupForManga
+                initialValues = editorBase,
+                forManga = entryPopupForManga,
+                saving = editorSaving,
+                saveConflict = editorSaveResult == EditorSaveResult.Conflict,
+                saveFailed = editorSaveResult == EditorSaveResult.Failed,
             )
 
             if (showQuickSearch) {
                 SearchOverlay(
                     type = if (quickSearchForManga) "MANGA" else "ANIME",
                     onDismiss = { showQuickSearch = false },
-                    onSelect = { id, name ->
+                    onSelect = { id, _ ->
                         showQuickSearch = false
                         alIdToPass = id
                         forceShowAutofill = true
-                        entryPopupForManga = quickSearchForManga
-                        showEntryPopup = true
+                        openEditor(quickSearchForManga)
                     }
                 )
             }
 
             DialogPopupHost()
+        }
+
+        if (showCommandPalette) {
+            CommandPalette(onDismiss = { showCommandPalette = false }) { action ->
+                showCommandPalette = false
+                when (action) {
+                    is PaletteAction.Navigate -> if (navController.currentDestination?.route != action.screen.name) {
+                        navController.navigate(action.screen.name)
+                    }
+                    is PaletteAction.Add -> openEditor(action.forManga)
+                    is PaletteAction.Edit -> EntriesController.getEntryDataById(action.id)?.let { initial ->
+                        openEditor(initial.type == EntryType.Manga, action.id, initial)
+                    }
+                }
+            }
         }
     }
 }

@@ -3,10 +3,18 @@ package org.anibeaver.anibeaver.ui.modals
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AlertDialogDefaults
+import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.ProvideTextStyle
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -14,9 +22,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.*
 import org.anibeaver.anibeaver.core.datastructures.*
@@ -28,7 +39,6 @@ import org.anibeaver.anibeaver.ui.components.basic.YearPicker
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.tag_chips.TagChipInput
 
-//TODO: tiny windows not supported still
 @Composable
 fun EditEntryPopup(
     show: Boolean,
@@ -37,7 +47,11 @@ fun EditEntryPopup(
     forceShowAutofillPopup: Boolean,
     alIdToBePassed: String, //only if forceShowAutofillPopup
     initialValues: EntryData? = null,
-    forManga: Boolean
+    forManga: Boolean,
+    saving: Boolean = false,
+    saveConflict: Boolean = false,
+    saveFailed: Boolean = false,
+    chooseArtwork: suspend () -> Art? = ImageController::chooseAndResaveNewArt,
 ) {
 
     var animeName: String? by remember(show) { mutableStateOf(initialValues?.title ?: "") }
@@ -59,7 +73,6 @@ fun EditEntryPopup(
     var newTagInitialType by remember(show) { mutableStateOf(TagType.GENRE) }
     var newTagInitialName by remember(show) { mutableStateOf("") }
     var showAutofillPopup by remember(show) { mutableStateOf(false) }
-    val onManageAutofillClicked = { showAutofillPopup = true }
     var episodesTotal by remember(show) { mutableStateOf(initialValues?.episodesTotal ?: 1) }
     var episodesProgress by remember(show) { mutableStateOf(initialValues?.episodesProgress ?: 0) }
     var rewatches by remember(show) { mutableStateOf(initialValues?.rewatches ?: 1) }
@@ -86,17 +99,13 @@ fun EditEntryPopup(
         bannerArt = initialValues?.bannerArt ?: Art("empty", "")
         coverArt = initialValues?.coverArt ?: Art("empty", "")
 
-        println("[EditEntryPopup] Loaded ${references.size} references from initialValues")
-        references.forEach { ref ->
-            println("[EditEntryPopup] Initial reference: note='${ref.note}', alId='${ref.alId}', name='${ref.name}'")
-        }
     }
 
-    LaunchedEffect(forceShowAutofillPopup, alIdToBePassed) {
-        if (forceShowAutofillPopup && alIdToBePassed.isNotBlank()) {
+    LaunchedEffect(show, forceShowAutofillPopup, alIdToBePassed) {
+        if (show && forceShowAutofillPopup && alIdToBePassed.isNotBlank()) {
             showAutofillPopup = true
             if (references.isEmpty()) {
-                references = listOf(Reference("Season", alIdToBePassed))
+                references = listOf(Reference(if (forManga) "Reference" else "Season", alIdToBePassed))
             }
         }
     }
@@ -144,6 +153,8 @@ fun EditEntryPopup(
             if (selection.cover != null && selection.cover.isNotBlank()) {
                 coverArt = ImageController.downloadNewArt(selection.cover)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             showAlert("Failed to download cover image: ${e.message ?: "Unknown error"}")
         }
@@ -152,6 +163,8 @@ fun EditEntryPopup(
             if (selection.banner != null && selection.banner.isNotBlank()) {
                 bannerArt = ImageController.downloadNewArt(selection.banner)
             }
+        } catch (cancelled: CancellationException) {
+            throw cancelled
         } catch (e: Exception) {
             showAlert("Failed to download banner image: ${e.message ?: "Unknown error"}")
         }
@@ -165,6 +178,32 @@ fun EditEntryPopup(
 
     if (show) {
         val coroutineScope = rememberCoroutineScope()
+        var artworkPending by remember { mutableStateOf(false) }
+
+        // Mark pending before launching so another click (including Save) cannot race the coroutine.
+        fun applyArtwork(block: suspend () -> Unit) {
+            if (artworkPending || saving) return
+            artworkPending = true
+            coroutineScope.launch {
+                try {
+                    block()
+                } finally {
+                    artworkPending = false
+                }
+            }
+        }
+
+        fun chooseLocalArtwork(apply: (Art) -> Unit) = applyArtwork {
+            try {
+                val artwork = chooseArtwork()
+                currentCoroutineContext().ensureActive()
+                artwork?.let(apply)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                showAlert("Could not attach artwork: ${failure.message ?: "Unknown error"}")
+            }
+        }
 
         AutofillPopup(
             show = showAutofillPopup,
@@ -174,32 +213,45 @@ fun EditEntryPopup(
             onUpdateReference = { oldRef, newRef ->
                 references = references.map { if (it == oldRef) newRef else it }
             },
+            onResolveTitle = { requested, name ->
+                references = references.map { current ->
+                    if (current.editorKey == requested.editorKey && current.alId == requested.alId && current.name.isEmpty()) {
+                        current.copy(name = name)
+                    } else current
+                }
+            },
             onDismiss = { showAutofillPopup = false },
             onConfirm = { selection ->
                 showAutofillPopup = false
                 selection?.let {
-                    CoroutineScope(Dispatchers.IO).launch {
-                        applyAutofillSelection(it)
+                    applyArtwork {
+                        try {
+                            applyAutofillSelection(it)
+                        } catch (_: TagIdExhaustedException) {
+                            showAlert("Could not add more tags: tag ID space is exhausted.")
+                        }
                     }
                 }
             },
             onConfirmReorder = { newList -> references = newList },
-            onPullFromAniList = { priorityIndex, onPulled ->
+            onPullFromAniList = { priorityIndex, onPulled, onError ->
                 val referenceIds = references.map { it.alId }
                 AutofillController.pullParsedAutofill(
                     referenceIds,
                     { result -> onPulled(result) },
                     coroutineScope,
                     priorityIndex,
-                    onError = { errorMsg -> showAlert(errorMsg) }
+                    onError = onError,
+                    forManga = forManga,
                 )
             },
-            forManga = forManga
+            forManga = forManga,
+            currentSchedule = releasingEvery
         )
-        AlertDialog(onDismissRequest = {}, confirmButton = {
+        EntryEditorDialog(confirmButton = {
             Button(
                 onClick = {
-
+                    if (artworkPending || saving || saveConflict || animeName.isNullOrBlank()) return@Button
                     onConfirm(
                         EntryData(
                             title = animeName,
@@ -222,56 +274,68 @@ fun EditEntryPopup(
                         )
                     )
                 },
-                enabled = !animeName.isNullOrBlank()
+                enabled = !animeName.isNullOrBlank() && !saving && !saveConflict && !artworkPending
             ) {
-                Text("Confirm/Create")
+                Text(if (saving) "Saving…" else if (initialValues == null) "Create entry" else "Save changes")
             }
         }, dismissButton = {
-            Button(onClick = onDismiss) {
-                Text("Dismiss/Close")
-            }
-        }, title = { Text("Edit Entry") }, text = {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(
-                    rememberScrollState()
+            TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") }
+        }, title = {
+            val media = if (forManga) "manga" else "anime"
+            Text(when {
+                initialValues != null -> "Edit $media entry"
+                forceShowAutofillPopup -> "Add $media from AniList"
+                else -> "Add $media manually"
+            })
+        }, text = {
+            if (artworkPending) Text("Waiting for artwork…")
+            if (saveConflict || saveFailed) {
+                Text(
+                    if (saveConflict) "This entry changed while you were editing. Your draft is still open."
+                    else "Could not save the entry. Your draft is still open.",
+                    color = MaterialTheme.colorScheme.error,
                 )
-            ) {
+                if (saveConflict) Text("Copy any edits you want to keep, then reopen the entry to edit its latest version.")
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.padding(end = 24.dp)) {
+                        OutlinedButton(onClick = { showAutofillPopup = true }, enabled = !artworkPending && !saving) {
+                            Text(if (forManga) "AniList autofill" else "Seasons & AniList")
+                        }
+                        Text(
+                            if (forManga) "Optional metadata lookup" else "Track seasons with or without AniList",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        itemVerticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column {
                             ImageInput(
-                                modifier = Modifier.size(width = 96.dp, height = 96.dp),
+                                modifier = Modifier.size(width = 96.dp, height = 96.dp)
+                                    .semantics { contentDescription = "Choose cover artwork" },
                                 imagePath = coverArt.localPath,
                                 onImagePathChange = { newPath ->
                                     coverArt = coverArt.copy(localPath = newPath)
                                 },
-                                onClick = {
-                                    coroutineScope.launch {
-                                        val newArt = ImageController.chooseAndResaveNewArt()
-                                        if (newArt != null) {
-                                            coverArt = newArt
-                                        }
-                                    }
-                                })
+                                onClick = { chooseLocalArtwork { coverArt = it } })
                             ImageInput(
-                                modifier = Modifier.size(width = 96.dp, height = 32.dp).padding(top = 8.dp),
+                                modifier = Modifier.size(width = 96.dp, height = 32.dp).padding(top = 8.dp)
+                                    .semantics { contentDescription = "Choose banner artwork" },
                                 imagePath = bannerArt.localPath,
                                 onImagePathChange = { newPath ->
                                     bannerArt = bannerArt.copy(localPath = newPath)
                                 },
-                                onClick = {
-                                    coroutineScope.launch {
-                                        val newArt = ImageController.chooseAndResaveNewArt()
-                                        if (newArt != null) {
-                                            bannerArt = newArt
-                                        }
-                                    }
-                                })
+                                onClick = { chooseLocalArtwork { bannerArt = it } })
                         }
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.widthIn(min = 144.dp).weight(1f)) {
                             animeName?.let { it1 ->
                                 OutlinedTextField(
                                     value = it1,
@@ -329,18 +393,15 @@ fun EditEntryPopup(
                                         highlightIfEmpty = true
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(16.dp))
-                                Button(onClick = onManageAutofillClicked, modifier = Modifier.weight(1f)) {
-                                    Text("Manage AL Autofill")
-                                }
                             }
                         }
                     }
                     //TODO: add smart interactions: e.g setting to Completed should set episode progress to episode count - or maybe not, because of potential rewatches). So maybe not after all.
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp)
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        itemVerticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IntPicker(
                             value = episodesProgress,
@@ -361,7 +422,7 @@ fun EditEntryPopup(
                             },
                             onDecrement = { episodesProgress = (episodesProgress - 1).coerceAtLeast(0) },
                             label = if (forManga) "Ch. Progress" else "Ep. Progress",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
                         )
                         IntPicker(
                             value = episodesTotal,
@@ -369,7 +430,7 @@ fun EditEntryPopup(
                             onIncrement = { episodesTotal += 1 },
                             onDecrement = { episodesTotal = (episodesTotal - 1).coerceAtLeast(0) },
                             label = if (forManga) "Chs. Total" else "Eps Total",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
                         )
                         IntPicker(
                             value = rewatches,
@@ -377,11 +438,15 @@ fun EditEntryPopup(
                             onIncrement = { rewatches += 1 },
                             onDecrement = { rewatches = (rewatches - 1).coerceAtLeast(0) },
                             label = if (forManga) "Rereads" else "Rewatches",
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
                         )
 
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         SimpleDropdown(
                             options = Status.entries.toList(),
                             selectedOption = status,
@@ -393,7 +458,7 @@ fun EditEntryPopup(
                                 }
                             },
                             label = "Status",
-                            modifier = Modifier.weight(1f).focusRequester(statusRequester)
+                            modifier = Modifier.widthIn(min = 152.dp).weight(1f).focusRequester(statusRequester)
                                 .focusProperties { next = releasingEveryRequester },
                             highlightIfEmpty = !statusHasBeenChanged
                         )
@@ -402,7 +467,7 @@ fun EditEntryPopup(
                             selectedOption = releasingEvery,
                             onOptionSelected = { releasingEvery = it },
                             label = if (forManga) "Releasing every" else "Airing every",
-                            modifier = Modifier.weight(1f).focusRequester(releasingEveryRequester)
+                            modifier = Modifier.widthIn(min = 160.dp).weight(1f).focusRequester(releasingEveryRequester)
                                 .focusProperties { next = descriptionRequester })
 
                         YearPicker(
@@ -412,7 +477,7 @@ fun EditEntryPopup(
                             }, onDecrement = {
                                 val year = releaseYear.toIntOrNull() ?: 0
                                 if (year > 0) releaseYear = (year - 1).toString()
-                            }, modifier = Modifier.weight(1f), label = "Year"
+                            }, modifier = Modifier.widthIn(min = 112.dp).weight(1f), label = "Year"
                         )
 
                     }
@@ -464,9 +529,13 @@ fun EditEntryPopup(
                         show = showNewTagPopup,
                         onDismiss = { showNewTagPopup = false },
                         onConfirm = { name, color, type ->
-                            val newId = TagsController.addTag(name, color, type)
-                            applyTagToThisEntry(newId, type)
-                            showNewTagPopup = false
+                            try {
+                                val newId = TagsController.addTag(name, color, type)
+                                applyTagToThisEntry(newId, type)
+                                showNewTagPopup = false
+                            } catch (_: TagIdExhaustedException) {
+                                showAlert("Could not add more tags: tag ID space is exhausted.")
+                            }
                         },
                         initialTagName = newTagInitialName,
                         initialType = newTagInitialType,
@@ -484,5 +553,48 @@ fun EditEntryPopup(
                 }
             }
         })
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun EntryEditorDialog(
+    confirmButton: @Composable () -> Unit,
+    dismissButton: @Composable () -> Unit,
+    title: @Composable () -> Unit,
+    text: @Composable ColumnScope.() -> Unit,
+) {
+    BasicAlertDialog(onDismissRequest = {}) {
+        BoxWithConstraints {
+            val horizontalPadding = if (maxWidth < 360.dp) 12.dp else 24.dp
+            val short = maxHeight < 320.dp
+            val verticalPadding = if (short) 8.dp else 24.dp
+            val sectionGap = if (short) 4.dp else 16.dp
+            Surface(
+                shape = AlertDialogDefaults.shape,
+                color = AlertDialogDefaults.containerColor,
+                tonalElevation = AlertDialogDefaults.TonalElevation,
+            ) {
+                Column(Modifier.padding(horizontal = horizontalPadding, vertical = verticalPadding)) {
+                    CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.titleContentColor) {
+                        ProvideTextStyle(MaterialTheme.typography.headlineSmall, title)
+                    }
+                    Spacer(Modifier.height(sectionGap))
+                    // The footer is measured first; only the form uses the remaining height.
+                    CompositionLocalProvider(LocalContentColor provides AlertDialogDefaults.textContentColor) {
+                        ProvideTextStyle(MaterialTheme.typography.bodyMedium) { text() }
+                    }
+                    Spacer(Modifier.height(sectionGap))
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        dismissButton()
+                        confirmButton()
+                    }
+                }
+            }
+        }
     }
 }

@@ -15,18 +15,6 @@ data class Tag(
     val id: Int
 ) {
     companion object {
-        private val idToTypeCache = mutableMapOf<Int, TagType>()
-        fun getTypeById(id: Int): TagType? {
-            idToTypeCache[id]?.let { return it }
-            val type = TagsController.tags.find { it.id == id }?.type
-            if (type != null) {
-                idToTypeCache[id] = type
-            }
-            return type
-        }
-
-        fun clearTypeCache() {
-            idToTypeCache.clear()
-        }
+        fun getTypeById(id: Int): TagType? = TagsController.tags.firstOrNull { it.id == id }?.type
     }
 }
