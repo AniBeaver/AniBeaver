@@ -31,6 +31,8 @@ Open Settings → AniList sync to try a sample review without an account. To use
 
 Open [Desktop CI](https://github.com/AniBeaver/AniBeaver/actions/workflows/desktop.yml), select the run for the commit you want, and download the artifact for Linux x86-64, macOS Intel (x86-64), macOS Apple Silicon (arm64), or Windows x86-64. Extract the GitHub ZIP. On Linux or macOS, extract the `.tar.gz` and keep the bundled runtime with the app. On Windows, choose either the `.msi` or `.exe` installer. These are unsigned development builds, and GitHub keeps them for 14 days.
 
+Pull requests, pushes to `main`, and tag pushes build all four targets. To build a topic branch without a pull request, choose **Run workflow** in Desktop CI and select the branch.
+
 ## Linux desktop scaling
 
 If the interface is too small or too large, set `ANIBEAVER_UI_SCALE` from `0.5` to `4` before launching. For example, `ANIBEAVER_UI_SCALE=0.75 ./AniBeaver` makes the interface smaller and `ANIBEAVER_UI_SCALE=1.5 ./AniBeaver` makes it larger. On Linux, whole-number overrides scale the JVM window; fractional overrides scale Compose content without rounding. Explicit Java settings (`-Dsun.java2d.uiScale=…` or `-Dsun.java2d.uiScale.enabled=false`) take priority.
