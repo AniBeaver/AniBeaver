@@ -30,11 +30,12 @@ import org.anibeaver.anibeaver.ui.modals.MalImportDialog
 import org.anibeaver.anibeaver.ui.theme.Typography
 
 @Composable
-fun SettingsScreen(
-    viewModel: AnimeViewModel
+internal fun SettingsScreen(
+    viewModel: AnimeViewModel,
+    settingsStore: SettingsStore = SettingsController.store,
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val currentSettings = SettingsController.settings
+    val currentSettings = settingsStore.settings
     var showWatchlistPreview by remember { mutableStateOf(false) }
     var showAniListLibrary by remember { mutableStateOf(false) }
     if (showWatchlistPreview) WatchlistPreviewDialog { showWatchlistPreview = false }
@@ -89,7 +90,7 @@ fun SettingsScreen(
     }
 
     fun updateSettings(change: (Settings) -> Settings) {
-        val write = SettingsController.updateSettings(change)
+        val write = settingsStore.updateSettings(change)
         pendingSettingsWrites++
         coroutineScope.launch {
             try {
@@ -315,7 +316,7 @@ fun SettingsScreen(
                             // Enqueue the reset before the next UI event can submit another edit.
                             coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
-                                    SettingsController.resetToDefaults()
+                                    settingsStore.resetToDefaults()
                                     showAlert("Settings reset to defaults!")
                                 } catch (e: CancellationException) {
                                     throw e

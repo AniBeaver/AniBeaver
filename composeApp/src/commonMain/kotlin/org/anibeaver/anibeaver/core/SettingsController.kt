@@ -63,7 +63,7 @@ data class Settings(
 )
 
 object SettingsController {
-    private val store = SettingsStore { File(FileKit.filesDir.path, "settings") }
+    internal val store = SettingsStore { File(FileKit.filesDir.path, "settings") }
     val settings: Settings get() = store.settings
 
     suspend fun loadSettings() = store.loadSettings()
