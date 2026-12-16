@@ -29,6 +29,20 @@ import kotlin.test.*
 
 class AutofillPopupLayoutTest {
     @Test
+    fun previewShowsOnlyKnownScoreAndRuntime() = withPopup(linked = true, deferLookup = true) {
+        finishLookup(0, emptyParsedAutofillData.copy(name_en = "Incomplete"))
+        assertFalse(hasCatalogNote(), "Neither score nor runtime is known")
+        scrollTo("Refresh AniList")
+        activate("Refresh AniList")
+        finishLookup(1, emptyParsedAutofillData.copy(name_en = "Score only", avg_score = 92f))
+        scrollTo("Note: the community score is: 92.0%.")
+        scrollTo("Refresh AniList", direction = -1f)
+        activate("Refresh AniList")
+        finishLookup(2, emptyParsedAutofillData.copy(name_en = "Runtime only", runtime = 90))
+        scrollTo("Note: The anime has a total runtime of ~1:30h.")
+    }
+
+    @Test
     fun shortDialogKeepsMetadataPreviewAndApplyReachable() {
         for (fontScale in listOf(1f, 1.3f)) withPopup(fontScale = fontScale, linked = true) {
             assertEquals(1, pulls)
@@ -180,6 +194,10 @@ class AutofillPopupLayoutTest {
         private fun SemanticsNode.isVisible() = boundsInRoot.width > 0 && boundsInRoot.height > 0
 
         fun hasText(label: String) = nodes().any { it.hasText(label) }
+
+        fun hasCatalogNote() = nodes().any { node ->
+            node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text.startsWith("Note:") }
+        }
 
         fun failLookup(index: Int) {
             pendingFailures[index]()

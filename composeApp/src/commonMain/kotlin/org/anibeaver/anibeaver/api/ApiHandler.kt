@@ -251,7 +251,8 @@ enum class RequestType(val query: String, val associateClass: KClass<*>) {
                 id
                 meanScore
                 bannerImage
-                airingSchedule {
+                nextAiringEpisode { airingAt }
+                airingSchedule(notYetAired: true, perPage: 4) {
                     nodes {
                         airingAt
                     }
@@ -281,8 +282,11 @@ enum class RequestType(val query: String, val associateClass: KClass<*>) {
                 }
                 genres
                 tags {
-                    name,
+                    name
                     rank
+                    isGeneralSpoiler
+                    isMediaSpoiler
+                    isAdult
                 }
                 coverImage {
                     medium,

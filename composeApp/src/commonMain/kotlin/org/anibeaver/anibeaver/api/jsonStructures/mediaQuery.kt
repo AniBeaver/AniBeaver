@@ -54,7 +54,8 @@ data class AutofillData(
     @SerialName("duration") val duration: Int? = null,
     @SerialName("episodes") val episodes: Int? = null,
     @SerialName("chapters") val chapters: Int? = null,
-    @SerialName("volumes") val volumes: Int? = null
+    @SerialName("volumes") val volumes: Int? = null,
+    val nextAiringEpisode: AiringNode? = null,
 )
 
 @Serializable
@@ -105,7 +106,10 @@ data class FullName(
 @Serializable
 data class Tag(
     val name: String? = null,
-    val rank: Int? = null
+    val rank: Int? = null,
+    val isGeneralSpoiler: Boolean? = null,
+    val isMediaSpoiler: Boolean? = null,
+    val isAdult: Boolean? = null,
 )
 
 @Serializable

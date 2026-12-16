@@ -17,6 +17,7 @@ import org.anibeaver.anibeaver.core.AutofillController
 import org.anibeaver.anibeaver.core.ParsedAutofillData
 import org.anibeaver.anibeaver.core.datastructures.AutofillResultSelection
 import org.anibeaver.anibeaver.core.datastructures.Reference
+import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
 import org.anibeaver.anibeaver.ui.components.showConfirmation
 
 private fun ParsedAutofillData.titleOptions(preferredTitle: String?) =
@@ -107,6 +108,7 @@ internal fun AutofillPopup(
     }
 
     val nameOptions = preview?.titleOptions(preferredTitle).orEmpty()
+    val airingWeekday = preview?.airingScheduleWeekday?.takeUnless { forManga || it == ReleaseSchedule.Irregular }
 
     AutofillDialog(
         onDismissRequest = ::close,
@@ -122,7 +124,7 @@ internal fun AutofillPopup(
                     genres = (selectedGenres + selectedTags).toList(),
                     cover = preview.cover_link.takeIf { coverChecked && it.isNotBlank() },
                     banner = preview.banner_link.takeIf { bannerChecked && it.isNotBlank() },
-                    airingSchedule = preview.airingScheduleWeekday.takeIf { airingChecked && !forManga },
+                    airingSchedule = airingWeekday.takeIf { airingChecked },
                     episodes = totalEpisodes.takeIf { epsChecked && it > 0 },
                 )
                 val selectedAny = selection.run {
@@ -205,6 +207,7 @@ internal fun AutofillPopup(
                         onCoverCheckedChange = { coverChecked = it },
                         bannerChecked = bannerChecked,
                         onBannerCheckedChange = { bannerChecked = it },
+                        airingWeekday = airingWeekday,
                         airingChecked = airingChecked,
                         onAiringCheckedChange = { airingChecked = it },
                         epsChecked = epsChecked,
@@ -297,6 +300,7 @@ private fun AutofillSelectorUI(
     onCoverCheckedChange: (Boolean) -> Unit,
     bannerChecked: Boolean,
     onBannerCheckedChange: (Boolean) -> Unit,
+    airingWeekday: ReleaseSchedule?,
     airingChecked: Boolean,
     onAiringCheckedChange: (Boolean) -> Unit,
     epsChecked: Boolean,
@@ -377,7 +381,7 @@ private fun AutofillSelectorUI(
                 }
                 Button(
                     onClick = {
-                        if (!forManga) onAiringCheckedChange(true)
+                        onAiringCheckedChange(airingWeekday != null)
                         onCoverCheckedChange(true)
                         onBannerCheckedChange(true)
                         onEpsCheckedChange(true)
@@ -399,7 +403,9 @@ private fun AutofillSelectorUI(
                     (if (forManga) "Ch. Total:" else "Eps. Total:") + " ${totalEpisodes.takeIf { it > 0 } ?: "Unknown"}",
                     epsChecked, totalEpisodes > 0, onEpsCheckedChange,
                 )
-                if (!forManga) MetadataOption("Airing: ${autofill.airingScheduleWeekday}", airingChecked, true, onAiringCheckedChange)
+                if (!forManga) MetadataOption(
+                    "Airing: ${airingWeekday ?: "Unknown"}", airingChecked, airingWeekday != null, onAiringCheckedChange,
+                )
             }
             if (!forManga) {
                 SectionWithCheckAll(
@@ -432,13 +438,14 @@ private fun AutofillSelectorUI(
                 selectedItems = selectedTags,
                 onSelectionChange = onSelectedTagsChange
             )
-            Text(
-                "Note: the community score is: ${formatOneDecimal(autofill.avg_score)}%. The " + if (forManga) "manga has a total of ${autofill.runtime} volumes." else "anime has a total runtime of ~${
-                    formatMinutes(
-                        autofill.runtime
-                    )
-                }h."
+            val catalogNotes = listOfNotNull(
+                autofill.avg_score.takeIf { it > 0f }?.let { "the community score is: ${formatOneDecimal(it)}%." },
+                autofill.runtime.takeIf { it > 0 }?.let {
+                    if (forManga) "The manga has a total of $it volumes."
+                    else "The anime has a total runtime of ~${formatMinutes(it)}h."
+                },
             )
+            if (catalogNotes.isNotEmpty()) Text("Note: ${catalogNotes.joinToString(" ")}")
         }
     }
 }

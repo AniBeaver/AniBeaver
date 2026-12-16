@@ -7,6 +7,7 @@ import androidx.room.Room
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.nio.file.Files
+import java.time.Instant
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -31,6 +32,7 @@ import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import org.anibeaver.anibeaver.api.ApiHandler
 import org.anibeaver.anibeaver.api.DesktopApiAuthorizationHandler
+import org.anibeaver.anibeaver.api.withLookup
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.EntryType
@@ -406,6 +408,35 @@ class EditEntryPopupLayoutTest {
         }
     }
 
+
+    @Test
+    fun checkingAllMetadataKeepsTheDraftWeekdayWhenAiringIsUnknown() {
+        val upcoming = Instant.now().plusSeconds(86_400).epochSecond
+        withLookup(
+            """{"data":{"Media":{"id":42,"type":"ANIME","status":"RELEASING","episodes":12,
+                "nextAiringEpisode":{"airingAt":$upcoming}}}}""",
+        ) { api, requests ->
+            val entry = EntryData(title = "My draft", episodesTotal = 20, releasingEvery = ReleaseSchedule.Thursday,
+                references = listOf(Reference(note = "Season", alId = "42", name = "Fixture Season")))
+            withEditor(600, 600, fixture = entry, api = api) {
+                scrollTo("AniList metadata")
+                activate("AniList metadata")
+                awaitText("Choose fields to apply")
+                scrollTo("Check all")
+                activate("Check all")
+                val airingIsUnavailable = hasText("Airing: Unknown") && !isActionEnabled("Airing: Unknown")
+                activate("Apply selected fields")
+                activate("Yes")
+                activate("Save changes")
+
+                val draft = assertNotNull(saved)
+                assertEquals(12, draft.episodesTotal, "Check all must still apply the known episode total")
+                assertEquals(ReleaseSchedule.Thursday, draft.releasingEvery)
+                assertTrue(airingIsUnavailable, "An unknown weekday must not be offered as a replacement")
+                assertEquals(1, requests.size)
+            }
+        }
+    }
 
     @Test
     fun metadataReviewAddsOnlySelectedTagsAndRetainsDraftAndLegacyTagsAfterReopen() = runBlocking {
