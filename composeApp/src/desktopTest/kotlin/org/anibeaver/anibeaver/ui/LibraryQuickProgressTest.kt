@@ -131,8 +131,9 @@ class LibraryQuickProgressTest {
         assertEquals(1, EntriesController.getEntryDataById(1)?.episodesProgress)
         assertEquals(1, runBlocking { model.animeDao.getById(1)?.episodesProgress })
         click("Undo")
+        // The snackbar dismisses before the asynchronous Room write publishes the restored card.
+        awaitState("entry progress restored") { EntriesController.getEntryDataById(1)?.episodesProgress == 0 }
         awaitText("Undo", visible = false)
-        assertEquals(0, EntriesController.getEntryDataById(1)?.episodesProgress)
         assertEquals(0, runBlocking { model.animeDao.getById(1)?.episodesProgress })
     }
 
