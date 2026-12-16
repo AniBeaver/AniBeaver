@@ -9,6 +9,8 @@ package org.anibeaver.anibeaver.ui
 import androidx.compose.material3.windowsizeclass.WindowSizeClass
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -270,6 +272,7 @@ internal class PaletteScene(width: Int, height: Int) : AutoCloseable {
     private val surface = Surface.makeRasterN32Premul(width, height)
     private val keyboardSource = Canvas()
     private var time = 0L
+    private val windowSize = mutableStateOf(DpSize(width.dp, height.dp))
 
     init {
         scene.setContent {
@@ -282,7 +285,7 @@ internal class PaletteScene(width: Int, height: Int) : AutoCloseable {
                 App(
                     navController = navController,
                     activityKiller = {},
-                    windowSizeClass = WindowSizeClass.calculateFromSize(DpSize(width.dp, height.dp)),
+                    windowSizeClass = WindowSizeClass.calculateFromSize(windowSize.value),
                 )
             }
         }
@@ -290,6 +293,12 @@ internal class PaletteScene(width: Int, height: Int) : AutoCloseable {
     }
 
     fun finishNavigationTransition() = render(frames = 60)
+
+    fun resize(width: Int, height: Int) {
+        scene.size = IntSize(width, height)
+        windowSize.value = DpSize(width.dp, height.dp)
+        finishNavigationTransition()
+    }
 
     private fun render(frames: Int = 5) = repeat(frames) {
         time += 16_000_000L
@@ -365,10 +374,54 @@ internal class PaletteScene(width: Int, height: Int) : AutoCloseable {
         if (finishTransition) finishNavigationTransition() else render()
     }
 
+    private fun describedAction(label: String) = nodes().singleOrNull {
+        it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true &&
+            it.config.contains(SemanticsActions.OnClick)
+    }
+
     fun focusDescription(label: String) {
-        val node = nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
+        val node = checkNotNull(describedAction(label)) { "Missing action: $label" }
         assertTrue(node.config[SemanticsActions.RequestFocus].action!!.invoke())
         render()
+    }
+
+    fun assertFullSidebarAction(label: String): Rect {
+        val node = describedAction(label) ?: throw AssertionError("Missing sidebar action: $label")
+        val bounds = node.boundsInRoot
+        assertFalse(node.config.contains(SemanticsProperties.Disabled), "Disabled sidebar action: $label")
+        assertTrue(bounds.width >= 48f && bounds.height >= 48f, "Clipped sidebar action $label: $bounds")
+        return bounds
+    }
+
+    fun clickVisibleSidebarAction(label: String) {
+        assertFullSidebarAction(label)
+        clickDescription(label)
+    }
+
+    fun assertFocusedSidebarAction(label: String) {
+        assertFullSidebarAction(label)
+        assertEquals(true, describedAction(label)?.config?.getOrNull(SemanticsProperties.Focused), "Not focused: $label")
+    }
+
+    fun scrollSidebarTo(label: String, down: Boolean) {
+        val bounds = describedAction(label)?.boundsInRoot
+        if (bounds != null && bounds.height >= 48f) return
+        // The rail is the only scroll surface to the left of the library content.
+        val rail = nodes().singleOrNull {
+            it.config.contains(SemanticsActions.ScrollBy) && it.boundsInRoot.right <= 80f
+        } ?: throw AssertionError("Clipped sidebar action $label ($bounds), with no scrollable rail")
+        val range = rail.config[SemanticsProperties.VerticalScrollAxisRange].maxValue()
+        assertTrue(rail.config[SemanticsActions.ScrollBy].action!!.invoke(0f, if (down) range else -range))
+        finishNavigationTransition()
+        assertFullSidebarAction(label)
+    }
+
+    fun assertSingleVisibleActionDescription(label: String) {
+        assertEquals(1, nodes().count { node ->
+            node.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true &&
+                node.config.contains(SemanticsActions.OnClick) &&
+                !node.config.contains(SemanticsProperties.Disabled) && !node.boundsInRoot.isEmpty
+        }, "Expected one visible and enabled action: $label")
     }
 
     fun assertNoText(label: String) {

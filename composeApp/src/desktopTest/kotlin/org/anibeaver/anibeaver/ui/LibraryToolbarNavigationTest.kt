@@ -23,6 +23,130 @@ import kotlin.test.assertTrue
 
 class LibraryToolbarNavigationTest {
     @Test
+    fun wideLibrariesUseSidebarWithoutDuplicateToolbarActions() = withAniList(forManga = false) { api, requests ->
+        withApp(width = 850, height = 600, seed = false, api = api) {
+            for (media in listOf("anime", "manga")) {
+                if (media == "manga") {
+                    clickDescription("Manga")
+                    finishNavigationTransition()
+                }
+                assertText("No $media in your library yet.")
+                assertNoText("Add $media")
+                assertNoText("Add from AniList")
+                assertSingleVisibleActionDescription("Create new entry")
+                val aniList = assertFullSidebarAction("Add from AniList")
+                val manual = assertFullSidebarAction("Create new entry")
+                assertEquals(aniList.left, manual.left)
+                assertEquals(10f, manual.top - aniList.bottom)
+                assertTrue(manual.bottom < assertFullSidebarAction("Info").top)
+                focusDescription("Create new entry")
+                press(Key.Enter)
+                assertText("Add $media manually")
+                activate("Cancel")
+                assertNoText("Add $media manually")
+                assertSingleVisibleActionDescription("Add from AniList")
+                focusDescription("Add from AniList")
+                press(Key.Enter)
+                assertText("Search AniList for $media")
+                press(Key.Escape)
+                assertNoText("Search AniList for $media")
+            }
+        }
+        assertTrue(requests.isEmpty(), "Opening and dismissing either Add action must not contact AniList")
+    }
+
+    @Test
+    fun shortWideRailKeepsBothAddActionsReachableInEachLibrary() = withAniList(forManga = false) { api, requests ->
+        withApp(width = 850, height = 240, seed = false, api = api) {
+            for (media in listOf("anime", "manga")) {
+                if (media == "manga") {
+                    scrollSidebarTo("Manga", down = false)
+                    clickVisibleSidebarAction("Manga")
+                    finishNavigationTransition()
+                }
+                assertText("No $media in your library yet.")
+                assertNoText("Add $media")
+                assertNoText("Add from AniList")
+
+                scrollSidebarTo("Add from AniList", down = true)
+                clickVisibleSidebarAction("Add from AniList")
+                assertText("Search AniList for $media")
+                press(Key.Escape)
+                assertNoText("Search AniList for $media")
+
+                focusDescription("Add from AniList")
+                press(Key.Enter)
+                assertText("Search AniList for $media")
+                press(Key.Escape)
+                assertNoText("Search AniList for $media")
+
+                focusDescription("Add from AniList")
+                press(Key.Tab)
+                assertFocusedSidebarAction("Create new entry")
+                press(Key.Enter)
+                assertText("Add $media manually")
+                activate("Cancel")
+                assertNoText("Add $media manually")
+                clickVisibleSidebarAction("Create new entry")
+                assertText("Add $media manually")
+                activate("Cancel")
+            }
+
+            assertFullSidebarAction("Info")
+            assertFullSidebarAction("Settings")
+            clickVisibleSidebarAction("Info")
+            finishNavigationTransition()
+            assertText("Information")
+            focusDescription("Info")
+            press(Key.Tab)
+            assertFocusedSidebarAction("Settings")
+            press(Key.Enter)
+            finishNavigationTransition()
+            assertText("Settings")
+            assertText("AniList sync")
+        }
+        assertTrue(requests.isEmpty(), "Opening and dismissing either Add action must not contact AniList")
+    }
+
+    @Test
+    fun tabScrollsClippedRailItemsIntoViewInAShortWindow() = assertRailTabTraversal(height = 200)
+
+    @Test
+    fun tabScrollsClippedRailItemsIntoViewInAVeryShortWindow() = assertRailTabTraversal(height = 160)
+
+    private fun assertRailTabTraversal(height: Int) = withApp(width = 850, height = height, seed = false) {
+        focusDescription("Anime")
+        for (action in listOf("Manga", "Add from AniList", "Create new entry", "Info", "Settings")) {
+            press(Key.Tab)
+            finishNavigationTransition()
+            assertFocusedSidebarAction(action)
+        }
+        press(Key.Enter)
+        finishNavigationTransition()
+        assertText("Settings")
+    }
+
+    @Test
+    fun resizingMangaMovesAddActionsWithoutLeavingTheLibrary() = withApp(width = 850, height = 600, seed = false) {
+        clickDescription("Manga")
+        finishNavigationTransition()
+        assertNoText("Add manga")
+        assertSingleVisibleActionDescription("Create new entry")
+
+        resize(width = 400, height = 600)
+        assertSelected("Manga")
+        assertText("No manga in your library yet.")
+        assertText("Add manga")
+        assertText("Add from AniList")
+
+        resize(width = 850, height = 600)
+        assertText("No manga in your library yet.")
+        assertNoText("Add manga")
+        assertNoText("Add from AniList")
+        assertSingleVisibleActionDescription("Create new entry")
+    }
+
+    @Test
     fun compactAnimeLibraryAddsAnEntryWithoutAniList() = assertOfflineManualAdd(forManga = false)
 
     @Test

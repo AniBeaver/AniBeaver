@@ -153,6 +153,7 @@ fun App(
                                     viewModel = sharedAnimeViewModel,
                                     onAddManual = { if (isCurrent(entry)) openEditor(forManga = false) },
                                     onAddFromAniList = { if (isCurrent(entry)) openQuickSearch(forManga = false) },
+                                    showAddActions = !showSidebar,
                                 )
                             }
                             composable(route = Screens.Manga.name) { entry ->
@@ -161,6 +162,7 @@ fun App(
                                     viewModel = sharedAnimeViewModel,
                                     onAddManual = { if (isCurrent(entry)) openEditor(forManga = true) },
                                     onAddFromAniList = { if (isCurrent(entry)) openQuickSearch(forManga = true) },
+                                    showAddActions = !showSidebar,
                                 )
                             }
                             composable(route = Screens.Info.name) {

@@ -47,6 +47,7 @@ fun EntriesScreen(
     viewModel: AnimeViewModel,
     onAddManual: () -> Unit,
     onAddFromAniList: () -> Unit,
+    showAddActions: Boolean = true,
 ) {
     val quickProgress = remember(viewModel, forManga) { QuickProgressActions(viewModel) }
     val snackbar = remember(quickProgress) { SnackbarHostState() }
@@ -132,9 +133,11 @@ fun EntriesScreen(
                         style = Typography.headlineLarge,
                         modifier = Modifier.semantics { heading() },
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(onClick = onAddManual) { Text(if (forManga) "Add manga" else "Add anime") }
-                        OutlinedButton(onClick = onAddFromAniList) { Text("Add from AniList") }
+                    if (showAddActions) {
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = onAddManual) { Text(if (forManga) "Add manga" else "Add anime") }
+                            OutlinedButton(onClick = onAddFromAniList) { Text("Add from AniList") }
+                        }
                     }
                 }
 
