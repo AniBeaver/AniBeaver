@@ -148,7 +148,7 @@ internal class LibraryScene(width: Int, density: Density) : AutoCloseable {
     init {
         scene.setContent {
             AniBeaverTheme(darkTheme = true) {
-                EntriesScreen(forManga = forManga, viewModel = model)
+                EntriesScreen(forManga = forManga, viewModel = model, onAddManual = {}, onAddFromAniList = {})
             }
         }
         render()

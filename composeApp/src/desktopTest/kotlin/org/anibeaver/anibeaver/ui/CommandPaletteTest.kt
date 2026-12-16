@@ -222,7 +222,7 @@ class CommandPaletteTest {
     }
 }
 
-private fun withApp(
+internal fun withApp(
     width: Int = 900,
     height: Int = 700,
     database: () -> RoomDatabase.Builder<AppDatabase> = { Room.inMemoryDatabaseBuilder<AppDatabase>() },
@@ -248,7 +248,7 @@ private fun withApp(
     }
 }
 
-private class PaletteScene(width: Int, height: Int) : AutoCloseable {
+internal class PaletteScene(width: Int, height: Int) : AutoCloseable {
     private val lifecycleOwner = object : LifecycleOwner {
         override val lifecycle = LifecycleRegistry(this).apply {
             currentState = Lifecycle.State.RESUMED
@@ -335,10 +335,34 @@ private class PaletteScene(width: Int, height: Int) : AutoCloseable {
     }
 
     fun activate(label: String) {
-        val node = nodes().first { it.hasText(label) && it.config.contains(SemanticsActions.OnClick) }
+        val node = assertVisibleAction(label)
         assertTrue(node.config[SemanticsActions.RequestFocus].action!!.invoke())
         render()
         press(Key.Enter)
+    }
+
+    private fun assertVisibleAction(label: String, nodeId: Int? = null): SemanticsNode =
+        nodes().firstOrNull {
+            (nodeId == null || it.id == nodeId) && it.hasText(label) &&
+                it.config.contains(SemanticsActions.OnClick) && !it.boundsInRoot.isEmpty
+        }
+            ?: throw AssertionError("Missing visible action: $label")
+
+    fun visibleActionId(label: String): Int = assertVisibleAction(label).id
+
+    fun clickVisibleAction(label: String, nodeId: Int? = null) {
+        val node = assertVisibleAction(label, nodeId)
+        assertTrue(node.config[SemanticsActions.OnClick].action!!.invoke())
+        render()
+    }
+
+    fun navigateWithBottomBar(label: String, finishTransition: Boolean = true) {
+        val destination = nodes().singleOrNull {
+            it.hasText(label) && it.config.contains(SemanticsProperties.Selected) &&
+                it.config.contains(SemanticsActions.OnClick) && !it.boundsInRoot.isEmpty
+        } ?: throw AssertionError("Missing visible bottom bar destination: $label")
+        assertTrue(destination.config[SemanticsActions.OnClick].action!!.invoke())
+        if (finishTransition) finishNavigationTransition() else render()
     }
 
     fun focusDescription(label: String) {

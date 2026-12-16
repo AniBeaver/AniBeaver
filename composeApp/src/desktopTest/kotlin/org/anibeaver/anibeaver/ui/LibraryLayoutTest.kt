@@ -11,6 +11,48 @@ import kotlin.test.assertTrue
 
 class LibraryLayoutTest {
     @Test
+    fun completeToolbarFitsAtCompactWidthWithLargerText() = withLibrary(
+        EntryData(title = "Sample series"), width = 300, density = Density(0.75f, 1.3f),
+    ) {
+        listOf(
+            "Add anime", "Add from AniList", "Search titles", "Filter entries", "Manage tags",
+            "Sort by", "Sort order", "Group by status:", "Collapse All", "Expand All",
+        ).forEach(::assertSingleLine)
+        assertVisible("Sample series")
+    }
+
+    @Test
+    fun wideToolbarSharesRowsWithoutMixingBrowsingAndViewingControls() = withLibrary(
+        EntryData(title = "Sample series"), width = 850,
+    ) {
+        val heading = textNode("Anime").boundsInRoot
+        val search = textNode("Search titles").boundsInRoot
+        val sort = textNode("Sort by").boundsInRoot
+        for (label in listOf("Add anime", "Add from AniList")) {
+            assertTrue(textNode(label).boundsInRoot.center.y in heading.top..heading.bottom, label)
+        }
+        for (label in listOf("Filter entries", "Manage tags")) {
+            val bounds = textNode(label).boundsInRoot
+            assertTrue(bounds.bottom > search.top && bounds.top < sort.top, label)
+        }
+        assertTrue(sort.top > search.bottom)
+        assertVisible("Sample series")
+    }
+
+    @Test
+    fun filterAndTagManagementRemainSeparateActions() = withLibrary(EntryData(title = "Sample series"), width = 400) {
+        click("Filter entries")
+        assertVisible("Filter Entries", "Reset all filters")
+        click("Close")
+        assertHidden("Filter Entries")
+
+        click("Manage tags")
+        assertVisible("Manage Tags", "Create new tag")
+        click("Close")
+        assertHidden("Manage Tags")
+    }
+
+    @Test
     fun longTitleAndProgressCanUseASecondLineAtOneAndAHalfScale() {
         val title = "Field notes from the wandering astronomer and a very unusual night"
         val metadata = "11/24 eps (0x rewatches) • 2000 • Irregular • [In Progress]"

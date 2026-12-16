@@ -12,6 +12,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -96,6 +97,14 @@ fun App(
         showEntryPopup = true
     }
 
+    fun openQuickSearch(forManga: Boolean) {
+        quickSearchForManga = forManga
+        showQuickSearch = true
+    }
+
+    // An outgoing toolbar can still be clicked while NavHost animates it away.
+    fun isCurrent(entry: NavBackStackEntry) = navController.currentBackStackEntry === entry
+
     AniBeaverTheme(darkTheme = darkTheme) {
         Scaffold(
             modifier = commandPaletteShortcutModifier(
@@ -108,10 +117,7 @@ fun App(
                     Sidebar(
                         navController,
                         onCreateEntry = { forManga -> openEditor(forManga) },
-                        onQuickSearch = { forManga, _ ->
-                            quickSearchForManga = forManga
-                            showQuickSearch = true
-                        }
+                        onQuickSearch = { forManga, _ -> openQuickSearch(forManga) }
                     )
                 }
 
@@ -141,11 +147,21 @@ fun App(
 //                            composable(route = Screens.Home.name) {
 //                                HomeScreen(navController, sharedAnimeViewModel)
 //                            }
-                            composable(route = Screens.Anime.name) {
-                                EntriesScreen(navController, forManga = false, viewModel = sharedAnimeViewModel)
+                            composable(route = Screens.Anime.name) { entry ->
+                                EntriesScreen(
+                                    forManga = false,
+                                    viewModel = sharedAnimeViewModel,
+                                    onAddManual = { if (isCurrent(entry)) openEditor(forManga = false) },
+                                    onAddFromAniList = { if (isCurrent(entry)) openQuickSearch(forManga = false) },
+                                )
                             }
-                            composable(route = Screens.Manga.name) {
-                                EntriesScreen(navController, forManga = true, viewModel = sharedAnimeViewModel)
+                            composable(route = Screens.Manga.name) { entry ->
+                                EntriesScreen(
+                                    forManga = true,
+                                    viewModel = sharedAnimeViewModel,
+                                    onAddManual = { if (isCurrent(entry)) openEditor(forManga = true) },
+                                    onAddFromAniList = { if (isCurrent(entry)) openQuickSearch(forManga = true) },
+                                )
                             }
                             composable(route = Screens.Info.name) {
                                 Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {

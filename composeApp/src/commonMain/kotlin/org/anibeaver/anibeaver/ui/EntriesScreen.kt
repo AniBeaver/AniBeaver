@@ -2,12 +2,15 @@ package org.anibeaver.anibeaver.ui
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.SnackbarDuration
@@ -20,14 +23,13 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.navigation.NavHostController
-import androidx.navigation.compose.rememberNavController
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.db.canIncrementProgress
@@ -37,15 +39,14 @@ import org.anibeaver.anibeaver.ui.components.basic.SimpleDropdown
 import org.anibeaver.anibeaver.ui.components.showConfirmation
 import org.anibeaver.anibeaver.ui.modals.*
 import org.anibeaver.anibeaver.ui.theme.Typography
-import org.jetbrains.compose.ui.tooling.preview.Preview
 import kotlin.math.max
 
 @Composable
-@Preview
 fun EntriesScreen(
-    navController: NavHostController = rememberNavController(),
     forManga: Boolean,
-    viewModel: AnimeViewModel = AnimeViewModel()
+    viewModel: AnimeViewModel,
+    onAddManual: () -> Unit,
+    onAddFromAniList: () -> Unit,
 ) {
     val quickProgress = remember(viewModel, forManga) { QuickProgressActions(viewModel) }
     val snackbar = remember(quickProgress) { SnackbarHostState() }
@@ -112,25 +113,6 @@ fun EntriesScreen(
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         ) {
-            Text(if (forManga) "Manga" else "Anime", style = Typography.headlineLarge)
-
-            Row(
-                modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = titleSearch,
-                    onValueChange = { titleSearch = it },
-                    label = { Text("Search titles") },
-                    singleLine = true,
-                    modifier = Modifier.weight(1f)
-                )
-                if (titleSearch.isNotEmpty()) {
-                    TextButton(onClick = { titleSearch = "" }) { Text("Clear search") }
-                }
-            }
-
             EntriesController.entriesVersion // trigger recomposition on version change
             val currentEntryType = if (forManga) EntryType.Manga else EntryType.Anime
             val entriesOfCurrentType = EntriesController.entries.filter { it.entryData.type == currentEntryType }
@@ -140,24 +122,44 @@ fun EntriesScreen(
                 it.entryData.title?.contains(query, ignoreCase = true) == true
             }
 
-            FlowRow(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                itemVerticalAlignment = Alignment.CenterVertically
-            ) {
+            Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(16.dp),
+                    itemVerticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        if (forManga) "Manga" else "Anime",
+                        style = Typography.headlineLarge,
+                        modifier = Modifier.semantics { heading() },
+                    )
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = onAddManual) { Text(if (forManga) "Add manga" else "Add anime") }
+                        OutlinedButton(onClick = onAddFromAniList) { Text("Add from AniList") }
+                    }
+                }
+
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    itemVerticalAlignment = Alignment.CenterVertically
+                    itemVerticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Button(onClick = { showManageTags = true }, modifier = Modifier.height(48.dp)) {
-                        Text("Manage tags")
+                    Row(
+                        modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        OutlinedTextField(
+                            value = titleSearch,
+                            onValueChange = { titleSearch = it },
+                            label = { Text("Search titles") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (titleSearch.isNotEmpty()) {
+                            TextButton(onClick = { titleSearch = "" }) { Text("Clear search") }
+                        }
                     }
-                    Button(onClick = { showFilter = true }, modifier = Modifier.height(48.dp)) {
-                        Text("Filter entries")
-                    }
-
+                    TextButton(onClick = { showFilter = true }) { Text("Filter entries") }
+                    TextButton(onClick = { showManageTags = true }) { Text("Manage tags") }
                     FilterInfo(
                         filteredCount = filteredEntries.size,
                         hiddenCount = entriesOfCurrentType.size - filteredEntries.size,
@@ -167,10 +169,10 @@ fun EntriesScreen(
 
                 Card {
                     FlowRow(
-                        Modifier.heightIn(min = 72.dp).padding(horizontal = 8.dp, vertical = 4.dp),
+                        Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
+                        itemVerticalAlignment = Alignment.CenterVertically,
                     ) {
                         SimpleDropdown(
                             options = SortingBy.entries,
@@ -186,39 +188,25 @@ fun EntriesScreen(
                             label = "Sort order",
                             modifier = Modifier.width(180.dp)
                         )
-                    }
-                }
-                Card {
-                    Row(
-                        Modifier.heightIn(min = 72.dp).padding(horizontal = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Text("Group by status:")
-                        Checkbox(
-                            checked = groupByStatus,
-                            onCheckedChange = { checked -> groupByStatus = checked }
-                        )
-                    }
-                }
-
-                if (groupByStatus && query.isEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Button(onClick = { filterState.collapseAll() }, modifier = Modifier.height(48.dp)) {
-                            Text("Collapse All")
+                        Row(
+                            modifier = Modifier.heightIn(min = 48.dp).toggleable(
+                                value = groupByStatus,
+                                role = Role.Checkbox,
+                                onValueChange = { groupByStatus = it },
+                            ).padding(horizontal = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text("Group by status:")
+                            Checkbox(checked = groupByStatus, onCheckedChange = null)
                         }
-                        Button(onClick = { filterState.expandAll() }, modifier = Modifier.height(48.dp)) {
-                            Text("Expand All")
+                        if (groupByStatus && query.isEmpty()) {
+                            TextButton(onClick = filterState::collapseAll) { Text("Collapse All") }
+                            TextButton(onClick = filterState::expandAll) { Text("Expand All") }
                         }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             if (showEditEntryPopup) {
                 EditEntryPopup(
@@ -433,14 +421,9 @@ private fun FilterInfo(
         val hiddenWord = if (hiddenCount == 1) "entry" else "entries"
         Text(
             "Filters match $filteredCount $entryWord. $hiddenCount $hiddenWord hidden.",
-            color = Color.Gray
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Button(
-            onClick = onClearFilters,
-            modifier = Modifier.height(48.dp)
-        ) {
-            Text("Clear filters")
-        }
+        TextButton(onClick = onClearFilters) { Text("Clear filters") }
     }
 }
 
