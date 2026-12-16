@@ -2,13 +2,14 @@ package org.anibeaver.anibeaver.ui.modals
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -16,114 +17,82 @@ import org.anibeaver.anibeaver.core.AutofillController
 import org.anibeaver.anibeaver.core.ParsedAutofillData
 import org.anibeaver.anibeaver.core.datastructures.AutofillResultSelection
 import org.anibeaver.anibeaver.core.datastructures.Reference
-import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
-import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchOverlay
-import org.anibeaver.anibeaver.ui.components.references.ReferenceRow
-import org.anibeaver.anibeaver.ui.components.references.SeasonTrackingFields
 import org.anibeaver.anibeaver.ui.components.showConfirmation
-import org.anibeaver.anibeaver.ui.components.showAlert
 
-private fun List<Reference>.linkedIds() = map { it.alId }.filter(AutofillController::idIsValid).distinct()
-private fun List<Reference>.priorityInLinkedIds(): Int =
-    firstOrNull { it.isPriority && AutofillController.idIsValid(it.alId) }?.let { linkedIds().indexOf(it.alId) } ?: 0
+private fun ParsedAutofillData.titleOptions(preferredTitle: String?) =
+    listOfNotNull(preferredTitle, name_en, name_rm, name_jp).filter(String::isNotBlank).distinct()
 
 @Composable
-fun AutofillPopup(
+internal fun AutofillPopup(
     show: Boolean,
     references: List<Reference>,
-    onAddReference: (Reference) -> Unit,
-    onDeleteReference: (Reference) -> Unit,
-    onUpdateReference: (Reference, Reference) -> Unit,
-    onResolveTitle: (Reference, String) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (AutofillResultSelection?) -> Unit,
-    onConfirmReorder: (List<Reference>) -> Unit,
-    onPullFromAniList: (Int, (ParsedAutofillData) -> Unit, (String) -> Unit) -> Unit,
+    onConfirm: (AutofillResultSelection) -> Unit,
+    onPullFromAniList: (List<String>, Int, (ParsedAutofillData) -> Unit, (String) -> Unit) -> Unit,
     forManga: Boolean,
-    currentSchedule: ReleaseSchedule = ReleaseSchedule.Monday
+    preselectFields: Boolean = false,
+    preferredTitle: String? = null,
 ) {
-
-    val links = references.linkedIds() to references.priorityInLinkedIds()
-    val canPull = links.first.isNotEmpty() && references.all {
-        it.alId.isBlank() || AutofillController.idIsValid(it.alId)
-    }
-    val priorityMediaId = links.first.getOrNull(links.second)
-    val priorityIndex = references.indexOfFirst { it.alId == priorityMediaId && it.isPriority }
-        .takeIf { it >= 0 } ?: references.indexOfFirst { it.alId == priorityMediaId }
+    val ids = references.map { it.alId }.filter(AutofillController::idIsValid).distinct()
+    val priority = references.firstOrNull { it.isPriority && it.alId in ids }?.alId
+    val priorityIndex = ids.indexOf(priority).coerceAtLeast(0)
+    val invalidLink = references.any { it.alId.isNotBlank() && !AutofillController.idIsValid(it.alId) }
+    val canPull = ids.isNotEmpty() && !invalidLink
     var autofillData by remember { mutableStateOf<ParsedAutofillData?>(null) }
-    var selectedNameIdx by remember { mutableStateOf(0) }
+    var selectedName by remember { mutableStateOf<String?>(null) }
     var yearRadioIdx by remember { mutableStateOf(0) }
 
     var selectedStudios by remember { mutableStateOf(emptySet<String>()) }
     var selectedAuthor by remember { mutableStateOf(emptySet<String>()) }
     var selectedGenres by remember { mutableStateOf(emptySet<String>()) }
     var selectedTags by remember { mutableStateOf(emptySet<String>()) }
-    var coverChecked by remember { mutableStateOf(true) }
-    var bannerChecked by remember { mutableStateOf(true) }
-    var airingChecked by remember { mutableStateOf(true) }
-    var epsChecked by remember { mutableStateOf(true) }
-    var nameChecked by remember { mutableStateOf(true) }
-    var yearChecked by remember { mutableStateOf(true) }
+    var coverChecked by remember { mutableStateOf(preselectFields) }
+    var bannerChecked by remember { mutableStateOf(preselectFields) }
+    var airingChecked by remember { mutableStateOf(false) }
+    var epsChecked by remember { mutableStateOf(preselectFields) }
+    var nameChecked by remember { mutableStateOf(preselectFields) }
+    var yearChecked by remember { mutableStateOf(preselectFields) }
 
-    var showLinkSearch by remember { mutableStateOf(false) }
-    var hasEverPulled by remember { mutableStateOf(false) }
-    // A fresh marker also invalidates a request if links change away and back before it completes.
-    val requestMarker = remember(links) { Any() }
-    val latestMarker by rememberUpdatedState(requestMarker)
+    // A new marker also invalidates a request if links change away and back.
+    val sourceMarker = remember(ids, priorityIndex, invalidLink, forManga, preferredTitle) { Any() }
+    val latestMarker by rememberUpdatedState(sourceMarker)
     val visible by rememberUpdatedState(show)
     var active by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { active = false } }
     var pullSerial by remember { mutableIntStateOf(0) }
-    var isPulling by remember(requestMarker) { mutableStateOf(false) }
-    var pullFailed by remember(requestMarker) { mutableStateOf(false) }
+    var isPulling by remember(sourceMarker, show) { mutableStateOf(false) }
+    var pullFailed by remember(sourceMarker, show) { mutableStateOf(false) }
     var previewMarker by remember { mutableStateOf<Any?>(null) }
-    val isOutdated = autofillData != null && previewMarker !== requestMarker
+    val preview = autofillData.takeIf { previewMarker === sourceMarker }
+    val totalEpisodes = preview?.eps_total ?: 0
 
     if (!show) return
 
-    if (showLinkSearch) {
-        SearchOverlay(
-            type = if (forManga) "MANGA" else "ANIME",
-            onDismiss = { showLinkSearch = false },
-            onSelect = { id, title ->
-                showLinkSearch = false
-                if (references.any { it.alId == id }) {
-                    showAlert("This AniList title is already linked to the entry.")
-                } else {
-                    onAddReference(Reference(note = if (forManga) "Reference" else title, alId = id, name = title))
-                }
-            }
-        )
-    }
-
-    val totalEpisodes = autofillData?.eps_total ?: 0
-
-    fun onPull(data: ParsedAutofillData) {
-        autofillData = data
-        selectedNameIdx = 0
-        selectedGenres = selectedGenres.intersect(data.genres.toSet())
-        selectedTags = selectedTags.intersect(data.tags.toSet())
-
-        if (!hasEverPulled) {
-            hasEverPulled = true
-            selectedStudios = data.studios.filter { it.isNotBlank() }.toSet()
-            selectedAuthor = data.author.filter { it.isNotBlank() }.toSet()
-        } else {
-            selectedStudios = selectedStudios.intersect(data.studios.toSet())
-            selectedAuthor = selectedAuthor.intersect(data.author.toSet())
-        }
+    fun close() {
+        ++pullSerial
+        onDismiss()
     }
 
     fun pullCurrentReferences() {
         val ticket = ++pullSerial
         isPulling = true
         pullFailed = false
-        fun isCurrent() = active && ticket == pullSerial && requestMarker === latestMarker
-        onPullFromAniList(links.second, { data ->
+        fun isCurrent() = active && visible && ticket == pullSerial && sourceMarker === latestMarker
+        onPullFromAniList(ids, priorityIndex, { data ->
             if (isCurrent()) {
                 isPulling = false
-                previewMarker = requestMarker
-                onPull(data)
+                val firstLookup = autofillData == null
+                autofillData = data
+                previewMarker = sourceMarker
+                val titles = data.titleOptions(preferredTitle)
+                if (selectedName != null && selectedName !in titles) nameChecked = false
+                selectedName = selectedName?.takeIf { it in titles } ?: titles.firstOrNull()
+                selectedGenres = selectedGenres.intersect(data.genres.toSet())
+                selectedTags = selectedTags.intersect(data.tags.toSet())
+                selectedStudios = if (firstLookup && preselectFields) data.studios.filter(String::isNotBlank).toSet()
+                    else selectedStudios.intersect(data.studios.toSet())
+                selectedAuthor = if (firstLookup && preselectFields) data.author.filter(String::isNotBlank).toSet()
+                    else selectedAuthor.intersect(data.author.toSet())
             }
         }, {
             if (isCurrent()) {
@@ -133,65 +102,63 @@ fun AutofillPopup(
         })
     }
 
-    LaunchedEffect(show) {
-        if (canPull && autofillData == null && !isPulling && !pullFailed) pullCurrentReferences()
+    LaunchedEffect(sourceMarker) {
+        if (canPull && preview == null) pullCurrentReferences()
     }
 
-    val nameOptions =
-        autofillData?.let { listOf(it.name_en, it.name_rm, it.name_jp).filter { name -> name.isNotBlank() }.distinct() }
-            ?: emptyList()
+    val nameOptions = preview?.titleOptions(preferredTitle).orEmpty()
 
     AutofillDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::close,
         confirmButton = {
 
-            if (autofillData != null) {
+            if (preview != null) {
+                val chosenYear = if (yearRadioIdx == 0) preview.startYear else preview.endYear
+                val selection = AutofillResultSelection(
+                    year = chosenYear.takeIf { yearChecked && it > 0 },
+                    name = selectedName.takeIf { nameChecked && it in nameOptions },
+                    studios = selectedStudios.toList(),
+                    author = selectedAuthor.toList(),
+                    genres = (selectedGenres + selectedTags).toList(),
+                    cover = preview.cover_link.takeIf { coverChecked && it.isNotBlank() },
+                    banner = preview.banner_link.takeIf { bannerChecked && it.isNotBlank() },
+                    airingSchedule = preview.airingScheduleWeekday.takeIf { airingChecked && !forManga },
+                    episodes = totalEpisodes.takeIf { epsChecked && it > 0 },
+                )
+                val selectedAny = selection.run {
+                    name != null || year != null || studios.isNotEmpty() || author.isNotEmpty() || genres.isNotEmpty() ||
+                        cover != null || banner != null || airingSchedule != null || episodes != null
+                }
                 Button(
                     onClick = {
-                        val year = if (yearRadioIdx == 0) autofillData!!.startYear else autofillData!!.endYear
-                        val name = nameOptions.getOrNull(selectedNameIdx)
-                        val selection = AutofillResultSelection(
-                            year = year.takeIf { yearChecked && it > 0 },
-                            name = name.takeIf { nameChecked },
-                            studios = selectedStudios.toList(),
-                            author = selectedAuthor.toList(),
-                            genres = (selectedGenres.toList() + selectedTags.toList()).distinct(),
-                            cover = if (coverChecked) autofillData!!.cover_link else null,
-                            banner = if (bannerChecked) autofillData!!.banner_link else null,
-                            airingSchedule = if (airingChecked) autofillData!!.airingScheduleWeekday else currentSchedule,
-                            episodes = totalEpisodes.takeIf { epsChecked && it > 0 }
-                        )
+                        val ticket = pullSerial
                         showConfirmation(
                             message = "Apply the selected AniList fields? This can replace values in your draft.",
                             onAccept = {
-                                if (active && visible && requestMarker === latestMarker) onConfirm(selection)
+                                if (active && visible && !isPulling && !pullFailed && ticket == pullSerial && sourceMarker === latestMarker) {
+                                    onConfirm(selection)
+                                }
                             }
                         )
                     },
-                    enabled = !isOutdated && !isPulling && !pullFailed
+                    enabled = selectedAny && !isPulling && !pullFailed
                 ) {
                     Text("Apply selected fields")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Back to entry") }
+            TextButton(onClick = ::close) { Text("Back to entry") }
         },
-        title = { Text(if (forManga) "AniList references & autofill" else "Seasons & AniList") },
+        title = { Text("AniList metadata") },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.Start
             ) {
-                Text(if (forManga) "Link an AniList title to look up metadata. Use the radio button to choose the preferred artwork source." else
-                    "Track seasons separately from entry totals. Add a manual season or link an AniList title to look up metadata.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        onAddReference(Reference(note = if (forManga) "Reference" else "Season", alId = ""))
-                    }) { Text(if (forManga) "Add reference" else "Add manual season") }
-                    OutlinedButton(onClick = { showLinkSearch = true }) {
-                        Text(if (forManga) "Link AniList title" else "Link AniList season")
-                    }
+                if (canPull) {
+                    val source = if (ids.distinctBy(String::toInt).size == 1) "one linked title" else "linked titles"
+                    Text("From AniList · $source")
                 }
 
                 Column(
@@ -207,88 +174,22 @@ fun AutofillPopup(
                             "Couldn’t load AniList metadata. Check your connection and linked titles.",
                             color = MaterialTheme.colorScheme.error
                         )
-                        isOutdated -> Text("Links changed. Look up metadata again before applying it.")
-                        references.any { it.alId.isNotBlank() && !AutofillController.idIsValid(it.alId) } ->
-                            Text("Replace or remove invalid AniList links before looking up metadata.", color = MaterialTheme.colorScheme.error)
-                        !canPull -> Text("Link an AniList title to enable metadata autofill.")
+                        invalidLink -> Text("Replace or remove invalid links in the entry.", color = MaterialTheme.colorScheme.error)
+                        !canPull -> Text("Link a title in the entry to preview AniList metadata.")
                     }
-                    OutlinedButton(onClick = ::pullCurrentReferences, enabled = canPull && !isPulling) {
-                        Text(if (pullFailed) "Retry metadata lookup" else "Look up metadata")
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    references.forEachIndexed { idx, ref ->
-                        key(ref.editorKey) {
-                            ReferenceRow(
-                                alId = ref.alId,
-                                refNote = ref.note,
-                                cachedName = ref.name,
-                                onAlIdChange = { newAlIdStr ->
-                                    val newList = references.toMutableList()
-                                    val current = newList[idx]
-                                    newList[idx] = current.copy(alId = newAlIdStr, name = if (current.alId == newAlIdStr) current.name else "")
-                                    onConfirmReorder(newList)
-                                },
-                                onRefNoteChange = { newNote ->
-                                    val newList = references.toMutableList()
-                                    val current = newList[idx]
-                                    newList[idx] = current.copy(note = newNote)
-                                    onConfirmReorder(newList)
-                                },
-                                onNameChange = { newName -> onResolveTitle(ref, newName) },
-                                onAlIdAndNameChange = { newAlId, newName ->
-                                    val newList = references.toMutableList()
-                                    val current = newList[idx]
-                                    newList[idx] = current.copy(alId = newAlId, name = newName)
-                                    onConfirmReorder(newList)
-                                },
-                                onDelete = {
-                                    val newList = references.toMutableList()
-                                    newList.removeAt(idx)
-                                    onConfirmReorder(newList)
-                                },
-                                onMoveUp = if (idx > 0) {
-                                    {
-                                        val newList = references.toMutableList()
-                                        val item = newList.removeAt(idx)
-                                        newList.add(idx - 1, item)
-                                        onConfirmReorder(newList)
-                                    }
-                                } else null,
-                                onMoveDown = if (idx < references.lastIndex) {
-                                    {
-                                        val newList = references.toMutableList()
-                                        val item = newList.removeAt(idx)
-                                        newList.add(idx + 1, item)
-                                        onConfirmReorder(newList)
-                                    }
-                                } else null,
-                                isPriority = idx == priorityIndex,
-                                onPrioritySelected = {
-                                    val updatedList = references.mapIndexed { i, ref ->
-                                        ref.copy(isPriority = i == idx)
-                                    }
-                                    onConfirmReorder(updatedList)
-                                },
-                                forManga = forManga
-                            )
-                            if (!forManga) {
-                                SeasonTrackingFields(ref) { updated ->
-                                    onConfirmReorder(references.toMutableList().also { it[idx] = updated })
-                                }
-                            }
+                    if (pullFailed) {
+                        OutlinedButton(onClick = ::pullCurrentReferences) { Text("Retry AniList") }
+                    } else if (preview != null) {
+                        OutlinedButton(onClick = ::pullCurrentReferences, enabled = !isPulling) {
+                            Text("Refresh AniList")
                         }
                     }
                 }
-                if (autofillData != null) {
+                if (preview != null) {
                     AutofillSelectorUI(
-                        autofillData!!,
-                        selectedNameIdx,
-                        onSelectedNameIdxChange = { selectedNameIdx = it },
+                        preview,
+                        nameOptions.indexOf(selectedName),
+                        onSelectedNameIdxChange = { selectedName = nameOptions[it] },
                         yearRadioIdx = yearRadioIdx,
                         onYearRadioIdxChange = { yearRadioIdx = it },
                         nameOptions = nameOptions,
@@ -313,8 +214,7 @@ fun AutofillPopup(
                         onNameCheckedChange = { nameChecked = it },
                         yearChecked = yearChecked,
                         onYearCheckedChange = { yearChecked = it },
-                        forManga = forManga,
-                        isOutdated = isOutdated
+                        forManga = forManga
                     )
                 }
             }
@@ -407,27 +307,22 @@ private fun AutofillSelectorUI(
     yearChecked: Boolean,
     onYearCheckedChange: (Boolean) -> Unit,
     forManga: Boolean,
-    isOutdated: Boolean
 ) {
 
     Box {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp)
-                .alpha(if (isOutdated) 0.5f else 1f),
+                .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                "Preview AniList metadata",
-                style = MaterialTheme.typography.headlineMedium,
+                "Choose fields to apply",
+                style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
 
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.offset(x = (-10).dp)) {
-                Checkbox(checked = nameChecked, onCheckedChange = { checked -> onNameCheckedChange(checked) })
-                Text("Use title:", style = MaterialTheme.typography.titleMedium)
-            }
+            MetadataOption("Use title:", nameChecked, nameOptions.isNotEmpty(), onNameCheckedChange)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -444,10 +339,7 @@ private fun AutofillSelectorUI(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.offset(x = (-10).dp)) {
-                Checkbox(checked = yearChecked, onCheckedChange = { checked -> onYearCheckedChange(checked) })
-                Text("Use year:", style = MaterialTheme.typography.titleMedium)
-            }
+            MetadataOption("Use year:", yearChecked, autofill.startYear > 0 || autofill.endYear > 0, onYearCheckedChange)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -485,7 +377,7 @@ private fun AutofillSelectorUI(
                 }
                 Button(
                     onClick = {
-                        onAiringCheckedChange(true)
+                        if (!forManga) onAiringCheckedChange(true)
                         onCoverCheckedChange(true)
                         onBannerCheckedChange(true)
                         onEpsCheckedChange(true)
@@ -501,21 +393,13 @@ private fun AutofillSelectorUI(
                 modifier = Modifier.fillMaxWidth()
             ) {
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = coverChecked, onCheckedChange = { checked -> onCoverCheckedChange(checked) })
-                    Text("Cover")
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Checkbox(checked = bannerChecked, onCheckedChange = { checked -> onBannerCheckedChange(checked) })
-                    Text("Banner")
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = epsChecked && totalEpisodes > 0, onCheckedChange = onEpsCheckedChange, enabled = totalEpisodes > 0)
-                    Text((if (forManga) "Ch. Total:" else "Eps. Total:") + " ${totalEpisodes.takeIf { it > 0 } ?: "Unknown"}")
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = airingChecked, onCheckedChange = { checked -> onAiringCheckedChange(checked) })
-                    Text("Releasing ${autofill.airingScheduleWeekday}")
-                }
+                MetadataOption("Cover", coverChecked, autofill.cover_link.isNotBlank(), onCoverCheckedChange)
+                MetadataOption("Banner", bannerChecked, autofill.banner_link.isNotBlank(), onBannerCheckedChange)
+                MetadataOption(
+                    (if (forManga) "Ch. Total:" else "Eps. Total:") + " ${totalEpisodes.takeIf { it > 0 } ?: "Unknown"}",
+                    epsChecked, totalEpisodes > 0, onEpsCheckedChange,
+                )
+                if (!forManga) MetadataOption("Airing: ${autofill.airingScheduleWeekday}", airingChecked, true, onAiringCheckedChange)
             }
             if (!forManga) {
                 SectionWithCheckAll(
@@ -605,17 +489,21 @@ private fun SectionWithCheckAll(
         modifier = Modifier.fillMaxWidth()
     ) {
         allItems.forEach { item ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = selectedItems.contains(item),
-                    onCheckedChange = { checked ->
-                        onSelectionChange(
-                            if (checked) selectedItems + item else selectedItems - item
-                        )
-                    }
-                )
-                Text(item)
+            MetadataOption(item, item in selectedItems, true) { checked ->
+                onSelectionChange(if (checked) selectedItems + item else selectedItems - item)
             }
         }
+    }
+}
+
+@Composable
+private fun MetadataOption(label: String, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.heightIn(min = 48.dp)
+            .toggleable(value = checked && enabled, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked && enabled, onCheckedChange = null, enabled = enabled)
+        Text(label, Modifier.padding(start = 8.dp))
     }
 }

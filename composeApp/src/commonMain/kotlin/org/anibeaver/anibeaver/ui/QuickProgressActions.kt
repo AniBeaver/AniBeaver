@@ -20,20 +20,17 @@ internal class QuickProgressActions(private val viewModel: AnimeViewModel) {
     var lastChange by mutableStateOf<QuickProgressChange?>(null)
         private set
 
-    suspend fun parts(entryId: Int, expected: EntryData): List<ReferenceEntity> =
-        dao.progressParts(entryId).takeIf(expected::matchesParts).orEmpty()
-
-    fun increment(entryId: Int, before: EntryData, selected: ReferenceEntity?) = run("Could not save progress.") {
-        val parts = if (selected == null) emptyList() else dao.progressParts(entryId)
-        val index = parts.indexOfFirst { it.id == selected?.id }
+    fun increment(entryId: Int, before: EntryData, selectedPartId: Long?) = run("Could not save progress.") {
+        val parts = if (selectedPartId == null) emptyList() else dao.progressParts(entryId)
+        val index = parts.indexOfFirst { it.id == selectedPartId }
         val revision = before.trackingRevision
         if (revision == null || EntriesController.getEntryDataById(entryId) !== before ||
-            (selected != null && (index < 0 || parts[index] != selected || !before.matchesParts(parts)))
+            (selectedPartId != null && (index < 0 || !before.matchesParts(parts)))
         ) {
             showAlert("This entry changed. Open quick progress again to select the current part.")
             return@run
         }
-        val change = dao.incrementProgress(entryId, selected?.id, revision)
+        val change = dao.incrementProgress(entryId, selectedPartId, revision)
         if (change == null) {
             showAlert("Progress was already at its limit, or the entry has changed.")
         } else {
@@ -42,8 +39,8 @@ internal class QuickProgressActions(private val viewModel: AnimeViewModel) {
         }
     }
 
-    fun undo() = run("Could not undo progress.") {
-        val change = lastChange ?: return@run
+    fun undo(change: QuickProgressChange) = run("Could not undo progress.") {
+        if (lastChange != change) return@run
         val before = EntriesController.getEntryDataById(change.entryId)
         val parts = if (change.partId == null) emptyList() else dao.progressParts(change.entryId)
         val index = parts.indexOfFirst { it.id == change.partId }

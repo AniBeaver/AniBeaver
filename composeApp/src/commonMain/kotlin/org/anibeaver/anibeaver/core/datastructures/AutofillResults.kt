@@ -8,6 +8,6 @@ data class AutofillResultSelection(
     val genres: List<String>,
     val cover: String?,
     val banner: String?,
-    val airingSchedule: ReleaseSchedule,
+    val airingSchedule: ReleaseSchedule?,
     val episodes: Int?
 )

@@ -2,13 +2,9 @@
 
 package org.anibeaver.anibeaver.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -18,6 +14,7 @@ import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -114,25 +111,28 @@ class LibrarySearchTest {
     }
 }
 
-internal fun withLibrary(vararg entries: EntryData, width: Int = 720, test: LibraryScene.() -> Unit) {
+internal fun withLibrary(vararg entries: EntryData, width: Int = 720, test: LibraryScene.() -> Unit) =
+    withLibrary(*entries, width = width, density = Density(1f), test = test)
+
+internal fun withLibrary(vararg entries: EntryData, width: Int, density: Density, test: LibraryScene.() -> Unit) {
     FileKit.init(appId = "AniBeaver-LibraryBrowsingTest")
     startKoin { modules(module { single<RoomDatabase.Builder<AppDatabase>> { Room.inMemoryDatabaseBuilder<AppDatabase>() } }) }
     try {
         EntriesController.clearAllEntries()
         entries.forEach { EntriesController.addEntry(entryData = it) }
-        LibraryScene(width).use(test)
+        LibraryScene(width, density).use(test)
     } finally {
         EntriesController.clearAllEntries()
         stopKoin()
     }
 }
 
-internal class LibraryScene(width: Int) : AutoCloseable {
+internal class LibraryScene(width: Int, density: Density) : AutoCloseable {
     val model = AnimeViewModel()
     var forManga by mutableStateOf(false)
     private val owners = mutableListOf<SemanticsOwner>()
     private val scene = CanvasLayersComposeScene(
-        size = IntSize(width, 1450), coroutineContext = Dispatchers.Unconfined,
+        size = IntSize(width, 1450), density = density, coroutineContext = Dispatchers.Unconfined,
         platformContext = object : PlatformContext by PlatformContext.Empty {
             override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
                 override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) { owners += semanticsOwner }
@@ -148,9 +148,7 @@ internal class LibraryScene(width: Int) : AutoCloseable {
     init {
         scene.setContent {
             AniBeaverTheme(darkTheme = true) {
-                Box(Modifier.verticalScroll(rememberScrollState())) {
-                    EntriesScreen(forManga = forManga, viewModel = model)
-                }
+                EntriesScreen(forManga = forManga, viewModel = model)
             }
         }
         render()

@@ -30,6 +30,7 @@ import org.anibeaver.anibeaver.ui.commandPaletteShortcutModifier
 import org.anibeaver.anibeaver.ui.components.DialogPopupHost
 import org.anibeaver.anibeaver.ui.components.DialogState
 import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchOverlay
+import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchSuggestion
 import org.anibeaver.anibeaver.ui.layout.BottomNavBar
 import org.anibeaver.anibeaver.ui.layout.Sidebar
 import org.anibeaver.anibeaver.ui.modals.EditEntryPopup
@@ -73,8 +74,7 @@ fun App(
     var entryPopupForManga by remember { mutableStateOf(false) }
     var showQuickSearch by remember { mutableStateOf(false) }
     var quickSearchForManga by remember { mutableStateOf(false) }
-    var forceShowAutofill by remember { mutableStateOf(false) }
-    var alIdToPass by remember { mutableStateOf("") }
+    var quickAddSelection by remember { mutableStateOf<SearchSuggestion?>(null) }
     var showCommandPalette by remember { mutableStateOf(false) }
     var editingEntryId by remember { mutableStateOf<Int?>(null) }
     var editorBase by remember { mutableStateOf<EntryData?>(null) }
@@ -83,8 +83,7 @@ fun App(
 
     fun closeEditor() {
         showEntryPopup = false
-        forceShowAutofill = false
-        alIdToPass = ""
+        quickAddSelection = null
         editingEntryId = null
         editorBase = null
         editorSaveResult = null
@@ -137,7 +136,7 @@ fun App(
                                 slideOutOfContainer(
                                     AnimatedContentTransitionScope.SlideDirection.End, tween(700)
                                 )
-                            }, modifier = Modifier.fillMaxHeight(1f).verticalScroll(rememberScrollState())
+                            }, modifier = Modifier.fillMaxSize()
                         ) {
 //                            composable(route = Screens.Home.name) {
 //                                HomeScreen(navController, sharedAnimeViewModel)
@@ -149,10 +148,14 @@ fun App(
                                 EntriesScreen(navController, forManga = true, viewModel = sharedAnimeViewModel)
                             }
                             composable(route = Screens.Info.name) {
-                                InfoScreen(paddingValues)
+                                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                    InfoScreen(paddingValues)
+                                }
                             }
                             composable(route = Screens.Settings.name) {
-                                SettingsScreen(sharedAnimeViewModel)
+                                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                    SettingsScreen(sharedAnimeViewModel)
+                                }
                             }
 //                            composable(route = Screens.Account.name) {
 //                                AccountScreen(paddingValues, windowSizeClass)
@@ -185,8 +188,9 @@ fun App(
                         }
                     }
                 },
-                forceShowAutofillPopup = forceShowAutofill,
-                alIdToBePassed = alIdToPass,
+                forceShowAutofillPopup = quickAddSelection != null,
+                alIdToBePassed = quickAddSelection?.id.orEmpty(),
+                aniListSearchTitle = quickAddSelection?.title,
                 initialValues = editorBase,
                 forManga = entryPopupForManga,
                 saving = editorSaving,
@@ -198,10 +202,9 @@ fun App(
                 SearchOverlay(
                     type = if (quickSearchForManga) "MANGA" else "ANIME",
                     onDismiss = { showQuickSearch = false },
-                    onSelect = { id, _ ->
+                    onSelect = { id, title ->
                         showQuickSearch = false
-                        alIdToPass = id
-                        forceShowAutofill = true
+                        quickAddSelection = SearchSuggestion(id, title)
                         openEditor(quickSearchForManga)
                     }
                 )

@@ -1,163 +1,109 @@
 package org.anibeaver.anibeaver.ui.components.references
 
 import ReorderButtons
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.key.*
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
-import org.anibeaver.anibeaver.api.ApiHandler
-import org.anibeaver.anibeaver.api.RequestType
-import org.anibeaver.anibeaver.api.ValueSetter
-import org.anibeaver.anibeaver.api.jsonStructures.MediaQuery
 import org.anibeaver.anibeaver.core.AutofillController.idIsValid
-import org.anibeaver.anibeaver.ui.components.abstract.DeleteButton
-import org.anibeaver.anibeaver.ui.components.anilist_searchbar.QuickSearchAddButton
-import org.koin.core.context.GlobalContext
+import org.anibeaver.anibeaver.core.datastructures.Reference
+import org.anibeaver.anibeaver.ui.components.basic.DarkTooltipBox
 
 @Composable
-fun ReferenceRow(
-    alId: String,
-    refNote: String = "Season",
-    cachedName: String = "",
-    onAlIdChange: (String) -> Unit,
-    onRefNoteChange: (String) -> Unit,
-    onNameChange: (String) -> Unit,
+internal fun ReferenceRow(
+    reference: Reference,
+    isArtworkSource: Boolean,
+    forManga: Boolean,
+    onNoteChange: (String) -> Unit,
+    onSearch: () -> Unit,
+    onUnlink: () -> Unit,
+    onPreferArtwork: () -> Unit,
     onDelete: () -> Unit,
-    onMoveUp: (() -> Unit)? = null,
-    onMoveDown: (() -> Unit)? = null,
-    isPriority: Boolean = false,
-    onPrioritySelected: (() -> Unit)? = null,
-    forManga: Boolean = false,
-    onAlIdAndNameChange: ((String, String) -> Unit)? = null,
-    modifier: Modifier = Modifier
+    onMoveUp: (() -> Unit)?,
+    onMoveDown: (() -> Unit)?,
+    trackingFields: @Composable () -> Unit,
 ) {
-    val mediaType = if (forManga) "MANGA" else "ANIME"
-    var selectedName by remember(alId, cachedName, mediaType) { mutableStateOf(cachedName) }
-    var hasFetchedName by remember(alId, cachedName, mediaType) { mutableStateOf(cachedName.isNotEmpty()) }
-    val apiHandler: ApiHandler = GlobalContext.get().get()
-    val focusManager = LocalFocusManager.current
-
-    LaunchedEffect(alId, cachedName, mediaType) {
-        if (cachedName.isNotEmpty()) {
-            selectedName = cachedName
-            hasFetchedName = true
-        } else if (alId.isNotBlank() && idIsValid(alId) && !hasFetchedName) {
-            try {
-                apiHandler.makeRequest(
-                    variables = mapOf("mediaId" to alId, "type" to mediaType),
-                    valueSetter = ValueSetter { mediaQuery: MediaQuery ->
-                        ensureActive()
-                        val name = mediaQuery.data.media.title.english
-                            ?: ""  //TODO: not only the english name! But how to decide which?
-                        selectedName = name
-                        onNameChange(name)
-                        hasFetchedName = true
-                    },
-                    requestType = RequestType.MEDIA
+    var showLinkMenu by remember { mutableStateOf(false) }
+    val uriHandler = LocalUriHandler.current
+    val linked = reference.alId.isNotBlank()
+    val valid = idIsValid(reference.alId)
+    val linkAction = if (linked) "Manage AniList link" else "Link to AniList"
+    Surface(shape = MaterialTheme.shapes.small, color = MaterialTheme.colorScheme.surfaceContainerHighest) {
+        Column(Modifier.fillMaxWidth().padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                itemVerticalAlignment = Alignment.CenterVertically,
+            ) {
+                OutlinedTextField(
+                    value = reference.note,
+                    onValueChange = onNoteChange,
+                    singleLine = true,
+                    label = { Text(if (forManga) "Reference note" else "Season name") },
+                    modifier = Modifier.widthIn(min = 112.dp).weight(1f),
                 )
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                ensureActive()
-                selectedName = ""
-                hasFetchedName = true
-            }
-        } else if (alId.isBlank()) {
-            selectedName = ""
-            hasFetchedName = false
-        }
-    }
-
-    Row(modifier = modifier, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        RadioButton(
-            selected = isPriority,
-            onClick = { onPrioritySelected?.invoke() },
-            enabled = alId.isNotBlank(),
-            modifier = Modifier.align(Alignment.CenterVertically)
-        )
-        ReorderButtons(
-            onMoveUp = onMoveUp,
-            onMoveDown = onMoveDown,
-            modifier = Modifier.size(48.dp)
-        )
-        OutlinedTextField(
-            value = refNote,
-            onValueChange = onRefNoteChange,
-            singleLine = true,
-            label = { Text("Note") },
-            placeholder = { Text("(optional)") },
-            modifier = Modifier
-                .weight(1f)
-                .onKeyEvent { keyEvent ->
-                    if (keyEvent.type == KeyEventType.KeyDown && keyEvent.key == Key.Tab) {
-                        if (keyEvent.isShiftPressed) {
-                            focusManager.moveFocus(FocusDirection.Up)
-                        } else {
-                            focusManager.moveFocus(FocusDirection.Down)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (onMoveUp != null || onMoveDown != null) {
+                        ReorderButtons(onMoveUp, onMoveDown, Modifier.width(36.dp).height(48.dp))
+                    }
+                    Box {
+                        DarkTooltipBox(linkAction) {
+                            IconButton(onClick = { if (linked) showLinkMenu = true else onSearch() }) {
+                                Icon(Icons.Default.Link, contentDescription = linkAction)
+                            }
                         }
-                        true
-                    } else false
-                },
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-            keyboardActions = KeyboardActions(
-                onNext = { focusManager.moveFocus(FocusDirection.Down) }
-            )
-        )
-        val uriHandler = LocalUriHandler.current
-
-        QuickSearchAddButton(
-            alId = alId,
-            selectedName = selectedName,
-            onSelectionChange = { id, name ->
-                selectedName = name
-                hasFetchedName = true
-                // Use atomic update if available to avoid race condition
-                if (onAlIdAndNameChange != null) {
-                    onAlIdAndNameChange(id, name)
-                } else {
-                    onAlIdChange(id)
-                    onNameChange(name)
+                        DropdownMenu(expanded = showLinkMenu, onDismissRequest = { showLinkMenu = false }) {
+                            DropdownMenuItem(text = { Text("Replace link") }, onClick = {
+                                showLinkMenu = false
+                                onSearch()
+                            })
+                            if (valid) {
+                                DropdownMenuItem(text = { Text("Open on AniList") }, onClick = {
+                                    showLinkMenu = false
+                                    val type = if (forManga) "manga" else "anime"
+                                    uriHandler.openUri("https://anilist.co/$type/${reference.alId}")
+                                })
+                                if (!reference.isPriority) {
+                                    DropdownMenuItem(text = { Text("Prefer for artwork") }, onClick = {
+                                        showLinkMenu = false
+                                        onPreferArtwork()
+                                    })
+                                }
+                            }
+                            DropdownMenuItem(text = { Text("Unlink") }, onClick = {
+                                showLinkMenu = false
+                                onUnlink()
+                            })
+                        }
+                    }
+                    val removeLabel = "Remove ${reference.note.ifBlank { if (forManga) "reference" else "season" }}"
+                    DarkTooltipBox(removeLabel) {
+                        IconButton(onClick = onDelete) {
+                            Icon(Icons.Default.Delete, contentDescription = removeLabel, tint = MaterialTheme.colorScheme.error)
+                        }
+                    }
                 }
-            },
-            type = mediaType
-        )
-        Box(
-            modifier = Modifier.width(56.dp).align(Alignment.CenterVertically),
-            contentAlignment = Alignment.Center
-        ) {
-            when {
-                alId.isBlank() -> Text(
-                    text = "Empty",
-                    color = Color.Gray,
-                    fontWeight = FontWeight.Normal
-                )
-
-                idIsValid(alId) -> Text(
-                    text = "Link",
-                    color = Color(0xFF1976D2),
-                    fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable { uriHandler.openUri("https://anilist.co/${mediaType.lowercase()}/$alId") }
-                )
-
-                else -> Text("Illegal", color = Color.Red, fontWeight = FontWeight.Bold)
             }
+            if (linked) {
+                Text(
+                    text = if (valid) {
+                        val title = reference.name.ifBlank { "#${reference.alId}" }
+                        "AniList: $title" + when {
+                            !isArtworkSource -> ""
+                            reference.isPriority -> " · preferred for artwork"
+                            else -> " · default artwork source"
+                        }
+                    } else "Invalid AniList link",
+                    color = if (valid) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+            trackingFields()
         }
-        DeleteButton(onClick = onDelete)
     }
 }

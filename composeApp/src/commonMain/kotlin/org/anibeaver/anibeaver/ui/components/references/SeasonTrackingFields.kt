@@ -21,15 +21,15 @@ import org.anibeaver.anibeaver.core.datastructures.Reference
 import org.anibeaver.anibeaver.core.datastructures.Status
 
 @Composable
-internal fun SeasonTrackingFields(reference: Reference, onChange: (Reference) -> Unit) {
+internal fun SeasonTrackingFields(reference: Reference, onChange: ((Reference) -> Reference) -> Unit) {
     var choosingStatus by remember { mutableStateOf(false) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        OptionalCountField("Watched", reference.progress) { onChange(reference.copy(progress = it)) }
-        OptionalCountField("Total", reference.total) { onChange(reference.copy(total = it)) }
+        OptionalCountField("Watched", reference.progress) { value -> onChange { it.copy(progress = value) } }
+        OptionalCountField("Total", reference.total) { value -> onChange { it.copy(total = value) } }
         Box {
             TextButton(onClick = { choosingStatus = true }) {
                 Text(reference.status?.displayName ?: "Set status")
@@ -38,14 +38,9 @@ internal fun SeasonTrackingFields(reference: Reference, onChange: (Reference) ->
                 (listOf<Status?>(null) + Status.entries).forEach { status ->
                     DropdownMenuItem(text = { Text(status?.displayName ?: "Unset") }, onClick = {
                         choosingStatus = false
-                        onChange(reference.copy(status = status))
+                        onChange { it.copy(status = status) }
                     })
                 }
-            }
-        }
-        if (reference.alId.isNotBlank()) {
-            TextButton(onClick = { onChange(reference.copy(alId = "", name = "", isPriority = false)) }) {
-                Text("Unlink AniList")
             }
         }
     }

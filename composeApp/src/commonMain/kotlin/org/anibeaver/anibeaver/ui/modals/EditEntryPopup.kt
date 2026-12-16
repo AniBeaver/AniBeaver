@@ -36,6 +36,7 @@ import org.anibeaver.anibeaver.ui.components.basic.FloatPicker
 import org.anibeaver.anibeaver.ui.components.basic.IntPicker
 import org.anibeaver.anibeaver.ui.components.basic.SimpleDropdown
 import org.anibeaver.anibeaver.ui.components.basic.YearPicker
+import org.anibeaver.anibeaver.ui.components.references.EntryReferences
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.tag_chips.TagChipInput
 
@@ -52,9 +53,11 @@ fun EditEntryPopup(
     saveConflict: Boolean = false,
     saveFailed: Boolean = false,
     chooseArtwork: suspend () -> Art? = ImageController::chooseAndResaveNewArt,
+    aniListSearchTitle: String? = null,
 ) {
 
-    var animeName: String? by remember(show) { mutableStateOf(initialValues?.title ?: "") }
+    val quickAddTitle = aniListSearchTitle?.takeIf { forceShowAutofillPopup && it.isNotBlank() }
+    var animeName: String? by remember(show) { mutableStateOf(initialValues?.title ?: quickAddTitle.orEmpty()) }
     var releaseYear by remember(show) { mutableStateOf(initialValues?.releaseYear ?: "2010") }
     var studioIds by remember(show) { mutableStateOf(initialValues?.studioIds ?: emptyList()) }
     var authorIds by remember(show) { mutableStateOf(initialValues?.authorIds ?: emptyList()) }
@@ -82,7 +85,7 @@ fun EditEntryPopup(
     LaunchedEffect(show) {
         if (!show) return@LaunchedEffect
 
-        animeName = initialValues?.title ?: ""
+        animeName = initialValues?.title ?: quickAddTitle.orEmpty()
         releaseYear = initialValues?.releaseYear ?: "2010"
         studioIds = initialValues?.studioIds ?: emptyList()
         authorIds = initialValues?.authorIds ?: emptyList()
@@ -101,11 +104,15 @@ fun EditEntryPopup(
 
     }
 
-    LaunchedEffect(show, forceShowAutofillPopup, alIdToBePassed) {
+    LaunchedEffect(show, forceShowAutofillPopup, alIdToBePassed, quickAddTitle) {
         if (show && forceShowAutofillPopup && alIdToBePassed.isNotBlank()) {
             showAutofillPopup = true
             if (references.isEmpty()) {
-                references = listOf(Reference(if (forManga) "Reference" else "Season", alIdToBePassed))
+                references = listOf(Reference(
+                    note = if (forManga) "Reference" else quickAddTitle ?: "Season",
+                    alId = alIdToBePassed,
+                    name = quickAddTitle.orEmpty(),
+                ))
             }
         }
     }
@@ -141,10 +148,9 @@ fun EditEntryPopup(
             }
         }
 
-        println(selection)
         if (selection.name != null) animeName = selection.name
         if (selection.year != null) releaseYear = selection.year.toString()
-        releasingEvery = selection.airingSchedule
+        selection.airingSchedule?.let { releasingEvery = it }
         if (selection.episodes != null) {
             episodesTotal = selection.episodes
         }
@@ -208,34 +214,18 @@ fun EditEntryPopup(
         AutofillPopup(
             show = showAutofillPopup,
             references = references,
-            onAddReference = { newRef -> references = references + newRef },
-            onDeleteReference = { ref -> references = references.filter { it != ref } },
-            onUpdateReference = { oldRef, newRef ->
-                references = references.map { if (it == oldRef) newRef else it }
-            },
-            onResolveTitle = { requested, name ->
-                references = references.map { current ->
-                    if (current.editorKey == requested.editorKey && current.alId == requested.alId && current.name.isEmpty()) {
-                        current.copy(name = name)
-                    } else current
-                }
-            },
             onDismiss = { showAutofillPopup = false },
             onConfirm = { selection ->
                 showAutofillPopup = false
-                selection?.let {
-                    applyArtwork {
-                        try {
-                            applyAutofillSelection(it)
-                        } catch (_: TagIdExhaustedException) {
-                            showAlert("Could not add more tags: tag ID space is exhausted.")
-                        }
+                applyArtwork {
+                    try {
+                        applyAutofillSelection(selection)
+                    } catch (_: TagIdExhaustedException) {
+                        showAlert("Could not add more tags: tag ID space is exhausted.")
                     }
                 }
             },
-            onConfirmReorder = { newList -> references = newList },
-            onPullFromAniList = { priorityIndex, onPulled, onError ->
-                val referenceIds = references.map { it.alId }
+            onPullFromAniList = { referenceIds, priorityIndex, onPulled, onError ->
                 AutofillController.pullParsedAutofill(
                     referenceIds,
                     { result -> onPulled(result) },
@@ -246,7 +236,8 @@ fun EditEntryPopup(
                 )
             },
             forManga = forManga,
-            currentSchedule = releasingEvery
+            preselectFields = initialValues == null && forceShowAutofillPopup,
+            preferredTitle = quickAddTitle.takeIf { references.any { ref -> ref.alId == alIdToBePassed } },
         )
         EntryEditorDialog(confirmButton = {
             Button(
@@ -299,17 +290,11 @@ fun EditEntryPopup(
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
-                    ) {
+                    val hasAniListLink = references.any { it.alId.isNotBlank() }
+                    if (hasAniListLink) {
                         OutlinedButton(onClick = { showAutofillPopup = true }, enabled = !artworkPending && !saving) {
-                            Text(if (forManga) "AniList autofill" else "Seasons & AniList")
+                            Text("Preview AniList metadata")
                         }
-                        Text(
-                            if (forManga) "Optional metadata lookup" else "Track seasons with or without AniList",
-                            style = MaterialTheme.typography.bodySmall
-                        )
                     }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -480,6 +465,14 @@ fun EditEntryPopup(
                             }, modifier = Modifier.widthIn(min = 112.dp).weight(1f), label = "Year"
                         )
 
+                    }
+                    EntryReferences(references, forManga) { update -> references = update(references) }
+                    if (!hasAniListLink) {
+                        Text(
+                            if (forManga) "Add an AniList reference to preview metadata." else
+                                "Link a season to AniList to preview metadata.",
+                            style = MaterialTheme.typography.bodySmall,
+                        )
                     }
                     TagChipInput(
                         tags = genreIds,

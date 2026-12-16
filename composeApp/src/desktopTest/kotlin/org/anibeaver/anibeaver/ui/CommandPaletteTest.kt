@@ -27,20 +27,30 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.navigation.compose.rememberNavController
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import com.sun.net.httpserver.HttpServer
 import io.github.vinceglb.filekit.FileKit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import org.anibeaver.anibeaver.App
+import org.anibeaver.anibeaver.api.ApiHandler
+import org.anibeaver.anibeaver.api.DesktopApiAuthorizationHandler
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.EntryType
 import org.anibeaver.anibeaver.db.AppDatabase
+import org.anibeaver.anibeaver.db.getRoomDatabase
 import org.jetbrains.skia.Surface
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
 import java.awt.Canvas
+import java.awt.Toolkit
 import java.awt.event.KeyEvent as AwtKeyEvent
+import java.net.InetSocketAddress
+import java.nio.file.Files
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
+import javax.swing.Timer
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -108,6 +118,68 @@ class CommandPaletteTest {
     }
 
     @Test
+    fun quickAddKeepsThePickedTitleThroughMetadataReviewAndReopen() {
+        val directory = Files.createTempDirectory("anibeaver-quick-add-").toFile()
+        val path = directory.resolve("library.db").absolutePath
+        val requests = AtomicInteger()
+        val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.use {
+                val request = it.requestBody.bufferedReader().readText()
+                requests.incrementAndGet()
+                val body = if ("\"search\"" in request) {
+                    """{"data":{"Page":{"media":[{"id":41,"title":{"english":"First match","native":null}},{"id":42,"title":{"english":"Chosen title","native":null}}]}}}"""
+                } else {
+                    """{"data":{"Media":{"id":42,"type":"ANIME","episodes":12,"title":{"english":"Different metadata title"}}}}"""
+                }
+                val bytes = body.encodeToByteArray()
+                it.responseHeaders.set("Content-Type", "application/json")
+                it.sendResponseHeaders(200, bytes.size.toLong())
+                it.responseBody.write(bytes)
+            }
+        }
+        val api = ApiHandler(DesktopApiAuthorizationHandler(), "http://127.0.0.1:${server.address.port}/")
+        server.start()
+        try {
+            withApp(database = { Room.databaseBuilder<AppDatabase>(path) }, api = api, seed = false) {
+                focusDescription("Create new entry")
+                press(Key.Tab, shift = true)
+                press(Key.Enter)
+                assertFocusedField("Title")
+                type("Chosen")
+                assertFieldValue("Title", "Chosen")
+                awaitText("Chosen title")
+                press(Key.DirectionDown)
+                press(Key.Enter)
+                awaitText("Apply selected fields")
+                activate("Apply selected fields")
+                activate("Yes")
+                assertFieldValue("Anime Name", "Chosen title")
+                activate("Create entry")
+                awaitText("Chosen title")
+            }
+            val reopened = getRoomDatabase(Room.databaseBuilder<AppDatabase>(path))
+            try {
+                runBlocking {
+                    val row = reopened.getDao().getAll().single()
+                    val link = reopened.referenceDao().getByEntryId(row.id).single()
+                    assertEquals("Chosen title", row.animeName)
+                    assertEquals(12, row.episodesTotal)
+                    assertEquals("Chosen title", link.name)
+                    assertEquals("42", link.anilistId)
+                }
+            } finally {
+                reopened.close()
+            }
+            assertEquals(2, requests.get(), "One search and one metadata preview; no lookup to recover the picked title")
+        } finally {
+            api.client?.close()
+            server.stop(0)
+            directory.deleteRecursively()
+        }
+    }
+
+    @Test
     fun libraryCardEditorKeepsTheShortcutInItsOwnFocusLayer() = withApp {
         clickDescription("Edit")
         focusField("Anime Name")
@@ -150,13 +222,25 @@ class CommandPaletteTest {
     }
 }
 
-private fun withApp(width: Int = 900, height: Int = 700, test: PaletteScene.() -> Unit) {
+private fun withApp(
+    width: Int = 900,
+    height: Int = 700,
+    database: () -> RoomDatabase.Builder<AppDatabase> = { Room.inMemoryDatabaseBuilder<AppDatabase>() },
+    api: ApiHandler? = null,
+    seed: Boolean = true,
+    test: PaletteScene.() -> Unit,
+) {
     FileKit.init(appId = "AniBeaver-CommandPaletteTest")
-    startKoin { modules(module { single<RoomDatabase.Builder<AppDatabase>> { Room.inMemoryDatabaseBuilder<AppDatabase>() } }) }
+    startKoin { modules(module {
+        single<RoomDatabase.Builder<AppDatabase>> { database() }
+        api?.let { handler -> single<ApiHandler> { handler } }
+    }) }
     try {
         EntriesController.clearAllEntries()
-        EntriesController.addEntry(1, EntryData(title = "Starry Evening"))
-        EntriesController.addEntry(2, EntryData(title = "Starry Night", type = EntryType.Manga))
+        if (seed) {
+            EntriesController.addEntry(1, EntryData(title = "Starry Evening"))
+            EntriesController.addEntry(2, EntryData(title = "Starry Night", type = EntryType.Manga))
+        }
         SwingUtilities.invokeAndWait { PaletteScene(width, height).use(test) }
     } finally {
         EntriesController.clearAllEntries()
@@ -212,10 +296,10 @@ private class PaletteScene(width: Int, height: Int) : AutoCloseable {
         scene.render(surface.canvas.asComposeCanvas(), time)
     }
 
-    fun press(key: Key, ctrl: Boolean = false, meta: Boolean = false) {
-        scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl, isMetaPressed = meta))
+    fun press(key: Key, ctrl: Boolean = false, meta: Boolean = false, shift: Boolean = false) {
+        scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown, isCtrlPressed = ctrl, isMetaPressed = meta, isShiftPressed = shift))
         render()
-        scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isCtrlPressed = ctrl, isMetaPressed = meta))
+        scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp, isCtrlPressed = ctrl, isMetaPressed = meta, isShiftPressed = shift))
         render()
     }
 
@@ -230,6 +314,37 @@ private class PaletteScene(width: Int, height: Int) : AutoCloseable {
 
     fun assertText(label: String) {
         assertTrue(nodes().any { it.hasText(label) && it.boundsInRoot.width > 0 && it.boundsInRoot.height > 0 }, "Missing $label")
+    }
+
+    fun awaitText(label: String) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        val loop = Toolkit.getDefaultToolkit().systemEventQueue.createSecondaryLoop()
+        val timer = Timer(16) {
+            render()
+            if (nodes().any { it.hasText(label) && it.boundsInRoot.width > 0 && it.boundsInRoot.height > 0 } ||
+                System.nanoTime() >= deadline) loop.exit()
+        }
+        timer.start()
+        try {
+            loop.enter()
+        } finally {
+            timer.stop()
+        }
+        assertTrue(nodes().any { it.hasText(label) && it.boundsInRoot.width > 0 && it.boundsInRoot.height > 0 },
+            "Missing $label; visible texts: " + nodes().flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty() })
+    }
+
+    fun activate(label: String) {
+        val node = nodes().first { it.hasText(label) && it.config.contains(SemanticsActions.OnClick) }
+        assertTrue(node.config[SemanticsActions.RequestFocus].action!!.invoke())
+        render()
+        press(Key.Enter)
+    }
+
+    fun focusDescription(label: String) {
+        val node = nodes().first { it.config.getOrNull(SemanticsProperties.ContentDescription)?.contains(label) == true }
+        assertTrue(node.config[SemanticsActions.RequestFocus].action!!.invoke())
+        render()
     }
 
     fun assertNoText(label: String) {

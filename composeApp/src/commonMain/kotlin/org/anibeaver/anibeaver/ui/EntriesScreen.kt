@@ -1,12 +1,19 @@
 package org.anibeaver.anibeaver.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -14,16 +21,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.rememberNavController
-import kotlinx.coroutines.CancellationException
 import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.db.canIncrementProgress
-import org.anibeaver.anibeaver.db.entities.ReferenceEntity
 import org.anibeaver.anibeaver.ui.components.CardGroup
 import org.anibeaver.anibeaver.ui.components.EntryCard
 import org.anibeaver.anibeaver.ui.components.basic.SimpleDropdown
@@ -41,6 +48,22 @@ fun EntriesScreen(
     viewModel: AnimeViewModel = AnimeViewModel()
 ) {
     val quickProgress = remember(viewModel, forManga) { QuickProgressActions(viewModel) }
+    val snackbar = remember(quickProgress) { SnackbarHostState() }
+    val change = quickProgress.lastChange
+    LaunchedEffect(change, snackbar) {
+        if (change != null) {
+            val target = when {
+                change.partId == null -> "Entry"
+                forManga -> "Part"
+                else -> "Season"
+            }
+            if (snackbar.showSnackbar("$target progress: ${change.progress}", "Undo", duration = SnackbarDuration.Long)
+                == SnackbarResult.ActionPerformed
+            ) {
+                quickProgress.undo(change)
+            }
+        }
+    }
     var showEditEntryPopup by remember { mutableStateOf(false) }
     var showAutofillPopup by remember { mutableStateOf(false) }
     var currentEditedEntryId by remember { mutableStateOf<Int?>(null) }
@@ -70,10 +93,10 @@ fun EntriesScreen(
         })
 
     BoxWithConstraints(Modifier.fillMaxSize()) {
-        val cardWidth = 360.dp
-        val cardSpacing = 6.dp
-        val totalWidth = maxWidth
-        val columns = max(1, ((totalWidth + cardSpacing) / (cardWidth + cardSpacing)).toInt())
+        val cardSpacing = 8.dp
+        val gridWidth = (maxWidth - cardSpacing * 2).coerceAtLeast(0.dp)
+        val columns = max(1, ((gridWidth + cardSpacing) / (340.dp + cardSpacing)).toInt())
+        val cardWidth = ((gridWidth - cardSpacing * (columns - 1)) / columns).coerceAtMost(440.dp)
 
         fun showEntryPopup(id: Int?, alsoShowAutofillPopup: Boolean = false) { //id = null for empty
             if (showEditEntryPopup) return
@@ -87,7 +110,7 @@ fun EntriesScreen(
         }
 
         Column(
-            Modifier.fillMaxSize()
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
         ) {
             Text(if (forManga) "Manga" else "Anime", style = Typography.headlineLarge)
 
@@ -154,14 +177,14 @@ fun EntriesScreen(
                             selectedOption = sortBy,
                             onOptionSelected = { sortBy = it },
                             label = "Sort by",
-                            modifier = Modifier.width(160.dp)
+                            modifier = Modifier.width(152.dp)
                         )
                         SimpleDropdown(
                             options = SortingType.entries,
                             selectedOption = sortOrder,
                             onOptionSelected = { sortOrder = it },
                             label = "Sort order",
-                            modifier = Modifier.width(160.dp)
+                            modifier = Modifier.width(180.dp)
                         )
                     }
                 }
@@ -283,6 +306,13 @@ fun EntriesScreen(
                 )
             }
         }
+        key(snackbar) {
+            SnackbarHost(snackbar, Modifier.align(Alignment.BottomCenter).widthIn(max = 440.dp).padding(8.dp)) { data ->
+                Snackbar(action = {
+                    TextButton(onClick = data::performAction, enabled = !quickProgress.busy) { Text("Undo") }
+                }) { Text(data.visuals.message) }
+            }
+        }
     }
 }
 
@@ -347,65 +377,47 @@ private fun sortEntries(entries: List<Entry>, primarySortBy: SortingBy, sortType
 private fun EntryQuickProgress(entry: Entry, forManga: Boolean, actions: QuickProgressActions) {
     val data = entry.entryData
     val unit = if (forManga) "chapter" else "episode"
-    var expanded by remember(data.trackingRevision, data.references) { mutableStateOf(false) }
-    var rows by remember(data.trackingRevision, data.references, expanded) { mutableStateOf<List<ReferenceEntity>?>(null) }
-    LaunchedEffect(expanded, data.trackingRevision, data.references) {
-        if (expanded) {
-            try {
-                rows = actions.parts(entry.id, data)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                rows = emptyList()
-            }
-        }
-    }
-    val change = actions.lastChange?.takeIf { it.entryId == entry.id }
     val partKind = if (forManga) "Part" else "Season"
-    FlowRow(
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        itemVerticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (data.references.isEmpty()) {
-            TextButton(
-                onClick = { actions.increment(entry.id, data, null) },
-                enabled = !actions.busy && canIncrementProgress(data.episodesProgress, data.episodesTotal),
-            ) { Text("+1 entry $unit") }
-        } else {
-            Box {
-                TextButton(onClick = { expanded = true }, enabled = !actions.busy) { Text("+1 $unit…") }
-                DropdownMenu(expanded, onDismissRequest = { expanded = false }) {
-                    data.references.forEachIndexed { index, reference ->
-                        val name = reference.note.trim().ifEmpty { reference.name.trim() }
-                        val label = "$partKind ${index + 1}" + if (name.isNotEmpty()) " · $name" else ""
-                        val row = rows?.getOrNull(index)
-                        DropdownMenuItem(
-                            text = {
-                                Column {
-                                    Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    val total = reference.total?.takeIf { it > 0 }?.toString() ?: "?"
-                                    Text("${reference.progress ?: 0} / $total ${unit}s")
-                                }
-                            },
-                            onClick = {
-                                expanded = false
-                                if (row != null) actions.increment(entry.id, data, row)
-                            },
-                            enabled = !actions.busy && row != null &&
-                                canIncrementProgress(reference.progress, reference.total),
-                        )
-                    }
-                    when {
-                        rows == null -> Text("Loading progress…", Modifier.padding(8.dp))
-                        rows?.size != data.references.size -> Text("Progress unavailable. Reopen to retry.", Modifier.padding(8.dp))
-                    }
+    val eligible = remember(data) {
+        data.references.filter { it.persistedId > 0 && canIncrementProgress(it.progress, it.total) }
+    }
+    val standalone = data.references.isEmpty()
+    val needsChoice = eligible.size > 1
+    var expanded by remember(data) { mutableStateOf(false) }
+    Box {
+        Button(
+            onClick = {
+                when {
+                    standalone -> actions.increment(entry.id, data, null)
+                    needsChoice -> expanded = true
+                    else -> eligible.singleOrNull()?.let { actions.increment(entry.id, data, it.persistedId) }
                 }
+            },
+            enabled = !actions.busy && if (standalone) canIncrementProgress(data.episodesProgress, data.episodesTotal) else eligible.isNotEmpty(),
+            modifier = Modifier.size(32.dp).semantics {
+                contentDescription = if (needsChoice) "Choose a ${partKind.lowercase()} to add one $unit" else "Add one $unit"
+            },
+            contentPadding = PaddingValues(0.dp),
+        ) { Text("+1", maxLines = 1, softWrap = false) }
+        if (needsChoice) DropdownMenu(expanded, onDismissRequest = { expanded = false }, modifier = Modifier.widthIn(max = 300.dp)) {
+            data.references.forEachIndexed { index, reference ->
+                val name = reference.note.trim().ifEmpty { reference.name.trim() }
+                val label = "$partKind ${index + 1}" + if (name.isNotEmpty()) " · $name" else ""
+                DropdownMenuItem(
+                    text = {
+                        Column {
+                            Text(label, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            val total = reference.total?.takeIf { it > 0 }?.toString() ?: "?"
+                            Text("${reference.progress ?: 0} / $total ${unit}s")
+                        }
+                    },
+                    onClick = {
+                        expanded = false
+                        actions.increment(entry.id, data, reference.persistedId)
+                    },
+                    enabled = !actions.busy && reference in eligible,
+                )
             }
-        }
-        if (change != null) {
-            val scope = if (change.partId == null) "Entry" else partKind
-            Text("$scope progress: ${change.progress}", style = Typography.bodySmall)
-            TextButton(onClick = actions::undo, enabled = !actions.busy) { Text("Undo") }
         }
     }
 }
@@ -473,8 +485,10 @@ private fun EntryGrid(
 
             if (isStatusExpanded) {
                 entriesForThisStatus.chunked(columns).forEach { rowEntries ->
-                    Row(Modifier.padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(cardSpacing)) {
-                        Spacer(Modifier.width(cardSpacing))
+                    Row(
+                        Modifier.padding(horizontal = cardSpacing, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(cardSpacing),
+                    ) {
                         rowEntries.forEach { entry ->
                             key(entry.id) {
                                 EntryCard(
@@ -488,9 +502,7 @@ private fun EntryGrid(
                                     }
                                 )
                             }
-                            Spacer(Modifier.width(cardSpacing))
                         }
-                        repeat(columns - rowEntries.size) { Spacer(Modifier.width(cardWidth + cardSpacing)) }
                     }
                 }
             }
