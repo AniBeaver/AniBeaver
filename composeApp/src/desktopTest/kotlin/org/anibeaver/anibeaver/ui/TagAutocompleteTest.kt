@@ -82,8 +82,10 @@ class TagAutocompleteTest {
         private var stamp = 0L
         init {
             scene.setContent {
+                var input by remember { mutableStateOf("") }
                 Column {
-                    TagChipInput(selected, { selected = it }, TagType.GENRE, onCreateTagClick = { createRequest = it })
+                    TagChipInput(selected, { selected = it }, TagType.GENRE, input, { input = it },
+                        onCreateTagClick = { createRequest = it })
                     OutlinedTextField("", {}, modifier = Modifier)
                 }
             }

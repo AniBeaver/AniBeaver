@@ -9,7 +9,6 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
@@ -21,7 +20,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
@@ -39,6 +37,8 @@ import org.anibeaver.anibeaver.ui.components.basic.YearPicker
 import org.anibeaver.anibeaver.ui.components.references.EntryReferences
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.tag_chips.TagChipInput
+
+private fun EntryData?.personalTagIds() = (this?.genreIds.orEmpty() + this?.tagIds.orEmpty()).distinct()
 
 @Composable
 fun EditEntryPopup(
@@ -61,17 +61,17 @@ fun EditEntryPopup(
     var releaseYear by remember(show) { mutableStateOf(initialValues?.releaseYear ?: "2010") }
     var studioIds by remember(show) { mutableStateOf(initialValues?.studioIds ?: emptyList()) }
     var authorIds by remember(show) { mutableStateOf(initialValues?.authorIds ?: emptyList()) }
-    var genreIds by remember(show) {
-        mutableStateOf(
-            (initialValues?.genreIds ?: emptyList()) + (initialValues?.tagIds ?: emptyList())
-        )
-    }
+    // Legacy personal tags share the genre membership in the current database.
+    var genreIds by remember(show) { mutableStateOf(initialValues.personalTagIds()) }
     var description by remember(show) { mutableStateOf(initialValues?.description ?: "") }
     var rating by remember(show) { mutableStateOf<Float?>(initialValues?.rating?.takeIf { it > 0f }) }
     var status by remember(show) { mutableStateOf(initialValues?.status ?: Status.Planning) }
     var statusHasBeenChanged by remember(show) { mutableStateOf(initialValues?.status != null && initialValues.status != Status.Planning) }
     var releasingEvery by remember(show) { mutableStateOf(initialValues?.releasingEvery ?: ReleaseSchedule.Monday) }
     var references by remember(show) { mutableStateOf(initialValues?.references ?: emptyList()) }
+    var personalTagInput by remember(show) { mutableStateOf("") }
+    var creditTagInput by remember(show) { mutableStateOf("") }
+    val creditTagType = if (forManga) TagType.AUTHOR else TagType.STUDIO
     var showNewTagPopup by remember(show) { mutableStateOf(false) }
     var newTagInitialType by remember(show) { mutableStateOf(TagType.GENRE) }
     var newTagInitialName by remember(show) { mutableStateOf("") }
@@ -89,7 +89,7 @@ fun EditEntryPopup(
         releaseYear = initialValues?.releaseYear ?: "2010"
         studioIds = initialValues?.studioIds ?: emptyList()
         authorIds = initialValues?.authorIds ?: emptyList()
-        genreIds = (initialValues?.genreIds ?: emptyList()) + (initialValues?.tagIds ?: emptyList())
+        genreIds = initialValues.personalTagIds()
         description = initialValues?.description ?: ""
         rating = initialValues?.rating?.takeIf { it > 0f }
         status = initialValues?.status ?: Status.Planning
@@ -117,17 +117,16 @@ fun EditEntryPopup(
         }
     }
 
-    //for tab navigation
-    LocalFocusManager.current
-    remember { FocusRequester() }
-    remember { FocusRequester() }
-    val genreRequester = remember { FocusRequester() }
-    val studioNameRequester = remember { FocusRequester() }
-    val authorNameRequester = remember { FocusRequester() }
+    val titleRequester = remember { FocusRequester() }
+    val personalTagsRequester = remember { FocusRequester() }
     val statusRequester = remember { FocusRequester() }
     val releasingEveryRequester = remember { FocusRequester() }
-    val descriptionRequester = remember { FocusRequester() }
 
+    fun openNewTag(type: TagType, name: String) {
+        newTagInitialType = type
+        newTagInitialName = name
+        showNewTagPopup = true
+    }
 
     fun applyTagToThisEntry(tagId: Int, tagType: TagType) {
         when (tagType) {
@@ -254,7 +253,7 @@ fun EditEntryPopup(
                             rating = rating ?: 0f,
                             status = status,
                             releasingEvery = releasingEvery,
-                            tagIds = emptyList(),
+                            tagIds = emptyList(), // Legacy IDs are already included in genreIds.
                             references = references,
                             coverArt = coverArt,
                             bannerArt = bannerArt,
@@ -290,12 +289,30 @@ fun EditEntryPopup(
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    val hasAniListLink = references.any { it.alId.isNotBlank() }
-                    if (hasAniListLink) {
-                        OutlinedButton(onClick = { showAutofillPopup = true }, enabled = !artworkPending && !saving) {
-                            Text("Preview AniList metadata")
-                        }
+                    animeName?.let { name ->
+                        OutlinedTextField(
+                            value = name,
+                            onValueChange = { animeName = it },
+                            label = { Text(if (forManga) "Manga name" else "Anime Name") },
+                            modifier = Modifier.fillMaxWidth().focusRequester(titleRequester)
+                                .focusProperties { next = personalTagsRequester },
+                            singleLine = true,
+                        )
                     }
+                    TagChipInput(
+                        tags = genreIds,
+                        onTagsChange = { genreIds = it },
+                        tagType = TagType.GENRE,
+                        input = personalTagInput,
+                        onInputChange = { personalTagInput = it },
+                        label = "Personal tags",
+                        modifier = Modifier.fillMaxWidth(),
+                        fieldModifier = Modifier.focusRequester(personalTagsRequester)
+                            .focusProperties { previous = titleRequester },
+                        onCreateTagClick = { openNewTag(TagType.GENRE, it) },
+                        createLabel = "Create tag",
+                        surfaceColor = null,
+                    )
                     FlowRow(
                         modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                         horizontalArrangement = Arrangement.spacedBy(24.dp),
@@ -321,15 +338,6 @@ fun EditEntryPopup(
                                 onClick = { chooseLocalArtwork { bannerArt = it } })
                         }
                         Column(modifier = Modifier.widthIn(min = 144.dp).weight(1f)) {
-                            animeName?.let { it1 ->
-                                OutlinedTextField(
-                                    value = it1,
-                                    onValueChange = { animeName = it },
-                                    label = { Text(if (forManga) "Manga name" else "Anime Name") },
-                                    modifier = Modifier.fillMaxWidth(),
-                                    singleLine = true
-                                )
-                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
                                 verticalAlignment = Alignment.CenterVertically
@@ -453,7 +461,7 @@ fun EditEntryPopup(
                             onOptionSelected = { releasingEvery = it },
                             label = if (forManga) "Releasing every" else "Airing every",
                             modifier = Modifier.widthIn(min = 160.dp).weight(1f).focusRequester(releasingEveryRequester)
-                                .focusProperties { next = descriptionRequester })
+                        )
 
                         YearPicker(
                             value = releaseYear, onValueChange = { releaseYear = it }, onIncrement = {
@@ -466,58 +474,24 @@ fun EditEntryPopup(
                         )
 
                     }
-                    EntryReferences(references, forManga) { update -> references = update(references) }
-                    if (!hasAniListLink) {
-                        Text(
-                            if (forManga) "Add an AniList reference to preview metadata." else
-                                "Link a season to AniList to preview metadata.",
-                            style = MaterialTheme.typography.bodySmall,
-                        )
-                    }
+                    EntryReferences(
+                        references, forManga,
+                        metadataEnabled = !artworkPending && !saving,
+                        onChooseMetadata = { showAutofillPopup = true },
+                    ) { update -> references = update(references) }
                     TagChipInput(
-                        tags = genreIds,
-                        onTagsChange = { genreIds = it },
-                        tagType = TagType.GENRE,
-                        label = "Genre",
-                        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp).focusRequester(genreRequester),
-                        onCreateTagClick = { partialName ->
-                            newTagInitialType = TagType.GENRE
-                            newTagInitialName = partialName
-                            showNewTagPopup = true
+                        tags = if (forManga) authorIds else studioIds,
+                        onTagsChange = {
+                            if (forManga) authorIds = it else studioIds = it
                         },
-                        surfaceColor = null
+                        tagType = creditTagType,
+                        input = creditTagInput,
+                        onInputChange = { creditTagInput = it },
+                        label = if (forManga) "Author" else "Studio",
+                        modifier = Modifier.fillMaxWidth(),
+                        onCreateTagClick = { openNewTag(creditTagType, it) },
+                        surfaceColor = null,
                     )
-                    if (!forManga) {
-                        TagChipInput(
-                            tags = studioIds,
-                            onTagsChange = { studioIds = it },
-                            tagType = TagType.STUDIO,
-                            label = "Studio",
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                                .focusRequester(studioNameRequester),
-                            onCreateTagClick = { partialName ->
-                                newTagInitialType = TagType.STUDIO
-                                newTagInitialName = partialName
-                                showNewTagPopup = true
-                            },
-                            surfaceColor = null
-                        )
-                    } else {
-                        TagChipInput(
-                            tags = authorIds,
-                            onTagsChange = { authorIds = it },
-                            tagType = TagType.AUTHOR,
-                            label = "Author",
-                            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
-                                .focusRequester(authorNameRequester),
-                            onCreateTagClick = { partialName ->
-                                newTagInitialType = TagType.AUTHOR
-                                newTagInitialName = partialName
-                                showNewTagPopup = true
-                            },
-                            surfaceColor = null
-                        )
-                    }
                     NewTagPopup(
                         show = showNewTagPopup,
                         onDismiss = { showNewTagPopup = false },
@@ -525,6 +499,7 @@ fun EditEntryPopup(
                             try {
                                 val newId = TagsController.addTag(name, color, type)
                                 applyTagToThisEntry(newId, type)
+                                if (newTagInitialType == TagType.GENRE) personalTagInput = "" else creditTagInput = ""
                                 showNewTagPopup = false
                             } catch (_: TagIdExhaustedException) {
                                 showAlert("Could not add more tags: tag ID space is exhausted.")
@@ -539,8 +514,7 @@ fun EditEntryPopup(
                         value = description,
                         onValueChange = { description = it },
                         label = { Text("Description") },
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).height(120.dp)
-                            .focusRequester(descriptionRequester),
+                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).height(120.dp),
                         maxLines = 5
                     )
                 }

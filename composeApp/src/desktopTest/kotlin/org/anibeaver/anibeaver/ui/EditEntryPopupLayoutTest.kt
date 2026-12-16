@@ -9,6 +9,7 @@ import java.net.InetSocketAddress
 import java.nio.file.Files
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.key.Key
@@ -19,20 +20,28 @@ import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import io.github.vinceglb.filekit.FileKit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import org.anibeaver.anibeaver.api.ApiHandler
 import org.anibeaver.anibeaver.api.DesktopApiAuthorizationHandler
+import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.EntryType
 import org.anibeaver.anibeaver.core.datastructures.Art
 import org.anibeaver.anibeaver.core.datastructures.Reference
 import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
+import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.db.AppDatabase
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
 import org.anibeaver.anibeaver.db.entities.ReferenceEntity
+import org.anibeaver.anibeaver.db.entities.TagEntity
 import org.anibeaver.anibeaver.db.entities.toReference
 import org.anibeaver.anibeaver.db.getRoomDatabase
 import org.anibeaver.anibeaver.db.saveEditorEntry
@@ -130,6 +139,113 @@ class EditEntryPopupLayoutTest {
     }
 
     @Test
+    fun compactEditorPlacesMetadataReviewWithSeasonActions() = withAniListFixture { provider ->
+        val link = Reference(note = "Season", alId = "42", name = "Fixture Season")
+        withEditor(300, 320, fixture = EntryData(title = "My draft", references = listOf(link)), api = provider.api) {
+            assertFalse(hasVisibleText("Preview AniList metadata"), "Metadata review should not precede the title")
+            assertLabelFits("Anime Name")
+            scrollTo("Seasons")
+            scrollTo("Choose AniList metadata")
+            assertLabelFits("Choose AniList metadata")
+            assertTrue(hasVisibleText("Seasons"), "Metadata review belongs in the season header")
+            assertLabelFits("Save changes")
+            assertEquals(0, provider.requests.get(), "Opening the editor should not fetch metadata")
+        }
+    }
+
+    @Test
+    fun forwardTabFromAiringScheduleReachesSeasonMetadataBeforeDescription() {
+        val link = Reference(note = "Season", alId = "42", name = "Fixture Season")
+        withEditor(300, 320, fixture = EntryData(title = "My draft", references = listOf(link))) {
+            scrollTo("Airing every")
+            focusField("Airing every")
+            assertTrue(isFocused("Airing every"))
+
+            repeat(8) {
+                press(Key.Tab)
+                if (isFocused("Choose AniList metadata")) {
+                    assertLabelFits("Choose AniList metadata")
+                    return@withEditor
+                }
+                assertFalse(isFocused("Description"), "Forward Tab reached Description before Choose AniList metadata")
+            }
+            fail("Forward Tab did not reach Choose AniList metadata from Airing every")
+        }
+    }
+
+    @Test
+    fun personalTagsAreReachableFromTheTitleAndAcceptAnExistingMatch() = withEditorTags {
+        TagsController.addTag("Science fiction", "#ffffff", TagType.GENRE)
+        val second = TagsController.addTag("Science fantasy", "#ffffff", TagType.GENRE)
+        withEditor(300, 320) {
+            assertLabelFits("Anime Name")
+            assertLabelFits("Personal tags")
+            focusField("Anime Name")
+            press(Key.Tab)
+            assertTrue(isFocused("Personal tags"))
+            type("sci")
+            press(Key.DirectionDown)
+            press(Key.Tab)
+            assertFalse(hasText("New Tag"))
+            assertEquals("", fieldText("Personal tags"))
+            assertTrue(hasText("Science fantasy"))
+            activate("Save changes")
+            assertEquals(listOf(second), assertNotNull(saved).genreIds)
+        }
+    }
+
+    @Test
+    fun cancellingTagCreationRetainsTheTypedNameForAnotherTry() = withEditorTags {
+        withEditor(300, 380) {
+            assertLabelFits("Create tag")
+            focusField("Personal tags")
+            type("Weekend queue")
+            pressEnter()
+            assertEquals("Weekend queue", fieldText("Tag Name"))
+            click("Dismiss/Close")
+            assertEquals("Weekend queue", fieldText("Personal tags"))
+            assertTrue(TagsController.tags.isEmpty(), "Closing the create dialog must not create a tag")
+            focusField("Personal tags")
+            pressEnter()
+            click("Confirm/Create/Apply")
+            assertTrue(hasText("Weekend queue"))
+            assertEquals("", fieldText("Personal tags"))
+            val tag = TagsController.tags.single()
+            assertEquals("Weekend queue", tag.name)
+            activate("Save changes")
+            assertEquals(listOf(tag.id), assertNotNull(saved).genreIds)
+        }
+    }
+
+    @Test
+    fun existingChipsDoNotPushPersonalTagEntryOffTheFirstPage() = withEditorTags {
+        val tags = List(16) { TagsController.addTag("Long personal tag ${it + 1}", "#ffffff", TagType.GENRE) }
+        withEditor(300, 320, fixture = EntryData(title = "My draft", genreIds = tags), fontScale = 1.3f) {
+            assertLabelFits("Anime Name")
+            assertLabelFits("Personal tags")
+            scrollTo("Create tag")
+            assertLabelFits("Create tag")
+            assertLabelFits("Save changes")
+        }
+    }
+
+    @Test
+    fun compactMangaEditorKeepsMetadataBesideTheReferenceControlsAtLargerText() = withAniListFixture { provider ->
+        val entry = EntryData(title = "Fixture manga", type = EntryType.Manga,
+            references = listOf(Reference(note = "Reference", alId = "42")))
+        withEditor(300, 380, forManga = true, fixture = entry, api = provider.api, fontScale = 1.3f) {
+            assertLabelFits("Manga name")
+            assertLabelFits("Personal tags")
+            scrollTo("AniList references")
+            assertLabelFits("AniList references")
+            scrollTo("Choose AniList metadata")
+            assertLabelFits("Choose AniList metadata")
+            assertTrue(hasVisibleText("AniList references"))
+            assertEquals(0, provider.requests.get())
+        }
+    }
+
+    @Test
     fun cancelClosesShortNarrowEditorWithoutSaving() = withEditor(280, 180) {
         activate("Cancel")
         assertFalse(isOpen)
@@ -157,6 +273,8 @@ class EditEntryPopupLayoutTest {
             withEditor(600, 600, fixture = null, api = provider.api) {
                 setText("Anime Name", "Offline entry")
                 scrollTo("Seasons")
+                assertFalse(hasText("Choose AniList metadata"))
+                assertTrue(hasText("Use + to add a season from AniList, or link an existing season, to choose metadata."))
                 activateDescription("Add season")
                 activate("Manual season")
                 scrollTo("Season name")
@@ -258,19 +376,23 @@ class EditEntryPopupLayoutTest {
             val entry = EntryData(title = "Original", episodesTotal = 20, releasingEvery = ReleaseSchedule.Thursday, references = listOf(linked))
             withEditor(600, 600, fixture = entry, api = provider.api) {
                 setText("Anime Name", "My local draft")
-                activate("Preview AniList metadata")
+                scrollTo("Choose AniList metadata")
+                activate("Choose AniList metadata")
                 awaitText("Retry AniList")
                 assertFalse(hasText("Apply selected fields"))
                 activate("Back to entry")
+                scrollTo("Anime Name", direction = -1f)
                 assertEquals("My local draft", fieldText("Anime Name"))
                 provider.failMetadata.set(false)
-                activate("Preview AniList metadata")
+                scrollTo("Choose AniList metadata")
+                activate("Choose AniList metadata")
                 awaitText("Choose fields to apply")
                 assertFalse(isActionEnabled("Apply selected fields"), "Existing drafts start with no replacement fields selected")
                 scrollTo("Eps. Total: 12")
                 activate("Eps. Total: 12")
                 activate("Apply selected fields")
                 activate("Yes")
+                scrollTo("Anime Name", direction = -1f)
                 assertEquals("My local draft", fieldText("Anime Name"))
                 activate("Save changes")
                 val draft = assertNotNull(saved)
@@ -284,6 +406,123 @@ class EditEntryPopupLayoutTest {
     }
 
 
+    @Test
+    fun metadataReviewAddsOnlySelectedTagsAndRetainsDraftAndLegacyTagsAfterReopen() = runBlocking {
+        withEditorTags {
+            withAniListFixture { provider ->
+                provider.failMetadata.set(false)
+                val legacy = TagsController.addTag("Legacy personal", "#ffcc99", TagType.GENRE)
+                val duplicateLegacy = TagsController.addTag("Already normalized", "#abcdef", TagType.GENRE)
+                val unselected = TagsController.addTag("Shared community tag", "#99ff99", TagType.GENRE)
+                val personal = TagsController.addTag("Watch together", "#ffffff", TagType.GENRE)
+                val entry = EntryData(title = "My draft", genreIds = listOf(unselected, duplicateLegacy),
+                    tagIds = listOf(legacy, duplicateLegacy),
+                    references = listOf(Reference(note = "Season", alId = "42", name = "Fixture Season")))
+                withEditor(420, 550, fixture = entry, api = provider.api) {
+                    setText("Anime Name", "My edited title")
+                    focusField("Personal tags")
+                    type("Watch")
+                    pressEnter()
+                    focusField("Personal tags")
+                    type("Custom queue")
+                    click("Create tag")
+                    click("Confirm/Create/Apply")
+                    val custom = TagsController.tags.single { it.name == "Custom queue" }.id
+                    val initialIds = setOf(legacy, duplicateLegacy, unselected, personal, custom)
+                    focusField("Personal tags")
+                    type("Not yet applied")
+
+                    scrollTo("Choose AniList metadata")
+                    activate("Choose AniList metadata")
+                    awaitText("Choose fields to apply")
+                    scrollTo("Unchecked suggestion")
+                    activate("Unchecked suggestion")
+                    activate("Back to entry")
+                    assertNull(saved)
+                    assertEquals(initialIds, TagsController.tags.map { it.id }.toSet(),
+                        "Cancelling a selection must not create a tag")
+                    scrollTo("Personal tags", direction = -1f)
+                    assertEquals("Not yet applied", fieldText("Personal tags"))
+
+                    scrollTo("Choose AniList metadata")
+                    activate("Choose AniList metadata")
+                    awaitText("Choose fields to apply")
+                    scrollTo("Unchecked suggestion")
+                    activate("Unchecked suggestion") // Clear the selection retained by the review dialog.
+                    scrollTo("Imported genre", direction = -1f)
+                    activate("Imported genre")
+                    activate("Apply selected fields")
+                    activate("Yes")
+                    scrollTo("Personal tags", direction = -1f)
+                    assertEquals("Not yet applied", fieldText("Personal tags"))
+                    activate("Save changes")
+
+                    val draft = assertNotNull(saved)
+                    val imported = TagsController.tags.single { it.name == "Imported genre" }.id
+                    val expectedIds = initialIds + imported
+                    assertEquals("My edited title", draft.title)
+                    assertEquals(expectedIds, draft.genreIds.toSet())
+                    assertEquals(draft.genreIds.distinct(), draft.genreIds)
+                    assertEquals(emptyList(), draft.tagIds, "Legacy tag IDs are normalized into genre membership")
+                    assertFalse(TagsController.tags.any { it.name == "Unchecked suggestion" })
+                    assertFalse(TagsController.tags.any { it.name == "Not yet applied" })
+                    assertEquals(1, provider.requests.get(), "Reopening the same review uses the explicit cached preview")
+                    assertDraftTagsAfterReopen(entry, draft, expectedIds)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun quickAddStillOpensReviewWithTheSelectedSearchTitleAndInitialFields() = runBlocking {
+        withAniListFixture { provider ->
+            provider.failMetadata.set(false)
+            withEditor(600, 600, fixture = null, api = provider.api, quickAddTitle = "Fixture Season") {
+                awaitText("Choose fields to apply")
+                assertTrue(hasText("Fixture Season"))
+                assertTrue(isActionEnabled("Apply selected fields"), "Quick Add still starts with metadata selected")
+                activate("Apply selected fields")
+                activate("Yes")
+                assertEquals("Fixture Season", fieldText("Anime Name"))
+                activate("Create entry")
+                val draft = assertNotNull(saved)
+                assertEquals("Fixture Season", draft.title)
+                assertEquals(12, draft.episodesTotal)
+                assertEquals("42", draft.references.single().alId)
+                assertEquals(1, provider.requests.get())
+            }
+        }
+    }
+
+    private suspend fun assertDraftTagsAfterReopen(original: EntryData, draft: EntryData, expected: Set<Int>) {
+        val directory = Files.createTempDirectory("editor-tags-").toFile()
+        val database = directory.resolve("library.db").absolutePath
+        try {
+            fun tagsFor(ids: List<Int>) = TagsController.tags.filter { it.id in ids }
+                .map { TagEntity(id = it.id, name = it.name, color = it.color, type = it.type) }
+            withDatabase(database) { db ->
+                val initialIds = (original.genreIds + original.tagIds).distinct()
+                val seeded = assertNotNull(db.saveEditorEntry(
+                    AnimeEntryEntity(animeName = original.title.orEmpty(), genreTagIds = initialIds),
+                    tagsFor(initialIds), emptyList(), expectedRevision = null,
+                ))
+                assertNotNull(db.saveEditorEntry(
+                    AnimeEntryEntity(id = seeded.id, animeName = draft.title.orEmpty(), genreTagIds = draft.genreIds),
+                    tagsFor(draft.genreIds), emptyList(), expectedRevision = seeded.revision,
+                ))
+            }
+            withDatabase(database) { db ->
+                val (entry, tags) = db.tagDao().getEntriesWithTags().single()
+                assertEquals(draft.title, entry.animeName)
+                assertEquals(expected, tags.map { it.id }.toSet())
+                assertEquals("#ffcc99", tags.single { it.name == "Legacy personal" }.color)
+                assertEquals("#99ff99", tags.single { it.name == "Shared community tag" }.color)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private suspend fun <T> withDatabase(path: String, block: suspend (AppDatabase) -> T): T {
         val db = getRoomDatabase(Room.databaseBuilder<AppDatabase>(path))
         try {
@@ -296,18 +535,28 @@ class EditEntryPopupLayoutTest {
     private class AniListFixture : AutoCloseable {
         val failMetadata = AtomicBoolean(true)
         val requests = AtomicInteger()
+        private val unexpectedRequest = AtomicReference<String?>(null)
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val api = ApiHandler(DesktopApiAuthorizationHandler(), "http://127.0.0.1:${server.address.port}/")
 
         init {
             server.createContext("/") { exchange ->
                 exchange.use {
-                    val request = it.requestBody.bufferedReader().readText()
+                    val request = Json.parseToJsonElement(it.requestBody.bufferedReader().readText()).jsonObject
+                    val query = request["query"]?.jsonPrimitive?.contentOrNull.orEmpty().trimStart()
+                    val variables = request.getValue("variables").jsonObject
                     requests.incrementAndGet()
+                    val authenticated = it.requestHeaders.getFirst("Authorization") != null
+                    if (it.requestMethod != "POST" || authenticated || !query.startsWith("query ") ||
+                        (!variables.containsKey("search") && !variables.containsKey("id"))) {
+                        unexpectedRequest.set("${it.requestMethod} ${query.lineSequence().firstOrNull()} ${variables.keys}, authenticated=$authenticated")
+                        it.sendResponseHeaders(400, -1)
+                        return@createContext
+                    }
                     val body = when {
-                        "\"search\"" in request -> """{"data":{"Page":{"media":[{"id":42,"title":{"english":"Fixture Season","native":null}}]}}}"""
+                        variables.containsKey("search") -> """{"data":{"Page":{"media":[{"id":42,"title":{"english":"Fixture Season","native":null}}]}}}"""
                         failMetadata.get() -> """{"errors":[{"message":"fixture offline"}]}"""
-                        else -> """{"data":{"Media":{"id":42,"type":"ANIME","episodes":12,"title":{"english":"Provider title"}}}}"""
+                        else -> """{"data":{"Media":{"id":42,"type":"ANIME","episodes":12,"title":{"english":"Provider title"},"genres":["Imported genre"],"tags":[{"name":"Shared community tag","rank":95},{"name":"Unchecked suggestion","rank":90}]}}}"""
                     }.encodeToByteArray()
                     it.responseHeaders.set("Content-Type", "application/json")
                     it.sendResponseHeaders(200, body.size.toLong())
@@ -320,10 +569,20 @@ class EditEntryPopupLayoutTest {
         override fun close() {
             api.client?.close()
             server.stop(0)
+            assertNull(unexpectedRequest.get(), "The editor may only send unauthenticated GraphQL queries")
         }
     }
 
     private inline fun withAniListFixture(test: (AniListFixture) -> Unit) = AniListFixture().use(test)
+
+    private inline fun withEditorTags(test: () -> Unit) {
+        TagsController.clear()
+        try {
+            test()
+        } finally {
+            TagsController.clear()
+        }
+    }
 
     private inline fun withEditor(
         width: Int, height: Int, forManga: Boolean = false,
@@ -331,26 +590,31 @@ class EditEntryPopupLayoutTest {
         fixture: EntryData? = EntryData(title = "Example", episodesProgress = 1, episodesTotal = 12,
             type = if (forManga) EntryType.Manga else EntryType.Anime),
         api: ApiHandler? = null,
+        quickAddTitle: String? = null,
+        fontScale: Float = 1f,
         test: Editor.() -> Unit,
     ) {
         FileKit.init(appId = "AniBeaver-EditEntryPopupLayoutTest")
         startKoin { modules(module { api?.let { handler -> single<ApiHandler> { handler } } }) }
         try {
-            Editor(width, height, forManga, chooseArtwork, fixture).use(test)
+            Editor(width, height, forManga, chooseArtwork, fixture, quickAddTitle, fontScale).use(test)
         } finally {
             DialogState.dismiss()
             stopKoin()
         }
     }
 
-    private class Editor(val width: Int, val height: Int, forManga: Boolean, chooseArtwork: suspend () -> Art?, fixture: EntryData?) : AutoCloseable {
+    private class Editor(
+        val width: Int, val height: Int, forManga: Boolean, chooseArtwork: suspend () -> Art?, fixture: EntryData?,
+        quickAddTitle: String?, fontScale: Float,
+    ) : AutoCloseable {
         var saved: EntryData? = null
             private set
         private var show by mutableStateOf(true)
         val isOpen get() = show
         private val owners = mutableListOf<SemanticsOwner>()
         private val scene = CanvasLayersComposeScene(
-            size = IntSize(width, height), coroutineContext = Dispatchers.Unconfined,
+            size = IntSize(width, height), density = Density(1f, fontScale), coroutineContext = Dispatchers.Unconfined,
             platformContext = object : PlatformContext by PlatformContext.Empty {
                 override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
                     override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) { owners += semanticsOwner }
@@ -366,7 +630,9 @@ class EditEntryPopupLayoutTest {
         init {
             scene.setContent {
                 AniBeaverTheme(darkTheme = true) {
-                    EditEntryPopup(show, { show = false }, { saved = it; show = false }, false, "", fixture, forManga, chooseArtwork = chooseArtwork)
+                    EditEntryPopup(show, { show = false }, { saved = it; show = false }, quickAddTitle != null,
+                        if (quickAddTitle != null) "42" else "", fixture, forManga, chooseArtwork = chooseArtwork,
+                        aniListSearchTitle = quickAddTitle)
                     DialogPopupHost()
                 }
             }
@@ -420,13 +686,27 @@ class EditEntryPopupLayoutTest {
             render()
         }
 
-        fun pressEnter() {
-            scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyDown))
-            scene.sendKeyEvent(KeyEvent(Key.Enter, KeyEventType.KeyUp))
+        fun pressEnter() = press(Key.Enter)
+
+        fun press(key: Key) {
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
+            scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
             render()
         }
 
+        fun type(text: String) {
+            text.forEach { char ->
+                val event = java.awt.event.KeyEvent(
+                    java.awt.Canvas(), java.awt.event.KeyEvent.KEY_TYPED,
+                    0L, 0, java.awt.event.KeyEvent.VK_UNDEFINED, char,
+                )
+                scene.sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.Unknown, char.code, nativeEvent = event))
+                render()
+            }
+        }
+
         fun hasText(label: String) = nodes().any { it.hasText(label) }
+        fun hasVisibleText(label: String) = nodes().any { it.hasText(label) && it.visible() }
 
         suspend fun awaitText(label: String) {
             val deadline = System.nanoTime() + 5_000_000_000L
@@ -442,6 +722,18 @@ class EditEntryPopupLayoutTest {
 
         fun fieldText(label: String) = nodes(merged = true).first { it.hasText(label) && it.visible() }
             .config[SemanticsProperties.EditableText].text
+
+        fun focusField(label: String) {
+            val field = nodes(merged = true).first {
+                it.hasText(label) && it.config.contains(SemanticsActions.RequestFocus) && it.visible()
+            }
+            assertTrue(field.config[SemanticsActions.RequestFocus].action!!.invoke())
+            render()
+        }
+
+        fun isFocused(label: String) = nodes(merged = true).any {
+            it.hasText(label) && it.config.getOrNull(SemanticsProperties.Focused) == true
+        }
 
         fun isActionEnabled(label: String) = nodes(merged = true).any {
             it.hasText(label) && it.config.contains(SemanticsActions.OnClick) && !it.config.contains(SemanticsProperties.Disabled)

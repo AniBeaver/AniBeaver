@@ -23,6 +23,8 @@ private sealed interface LinkTarget {
 internal fun EntryReferences(
     references: List<Reference>,
     forManga: Boolean,
+    metadataEnabled: Boolean,
+    onChooseMetadata: () -> Unit,
     onChange: ((List<Reference>) -> List<Reference>) -> Unit,
 ) {
     var showAddMenu by remember { mutableStateOf(false) }
@@ -31,6 +33,7 @@ internal fun EntryReferences(
     val defaultNote = if (forManga) "Reference" else "Season"
     val preferred = references.firstOrNull { it.isPriority && idIsValid(it.alId) }
         ?: references.firstOrNull { idIsValid(it.alId) }
+    val hasInvalidLink = references.any { it.alId.isNotBlank() && !idIsValid(it.alId) }
 
     linkTarget?.let { target ->
         SearchOverlay(
@@ -57,28 +60,48 @@ internal fun EntryReferences(
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(if (forManga) "AniList references" else "Seasons", style = MaterialTheme.typography.titleMedium)
-            Box {
-                DarkTooltipBox(addLabel) {
-                    IconButton(onClick = { showAddMenu = true }) {
-                        Icon(Icons.Default.Add, contentDescription = addLabel)
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(if (forManga) "AniList references" else "Seasons", style = MaterialTheme.typography.titleMedium)
+                Box {
+                    DarkTooltipBox(addLabel) {
+                        IconButton(onClick = { showAddMenu = true }) {
+                            Icon(Icons.Default.Add, contentDescription = addLabel)
+                        }
+                    }
+                    DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
+                        DropdownMenuItem(
+                            text = { Text(if (forManga) "Manual reference" else "Manual season") },
+                            onClick = {
+                                showAddMenu = false
+                                onChange { it + Reference(note = defaultNote, alId = "") }
+                            },
+                        )
+                        DropdownMenuItem(text = { Text("From AniList…") }, onClick = {
+                            showAddMenu = false
+                            linkTarget = LinkTarget.New
+                        })
                     }
                 }
-                DropdownMenu(expanded = showAddMenu, onDismissRequest = { showAddMenu = false }) {
-                    DropdownMenuItem(
-                        text = { Text(if (forManga) "Manual reference" else "Manual season") },
-                        onClick = {
-                            showAddMenu = false
-                            onChange { it + Reference(note = defaultNote, alId = "") }
-                        },
-                    )
-                    DropdownMenuItem(text = { Text("From AniList…") }, onClick = {
-                        showAddMenu = false
-                        linkTarget = LinkTarget.New
-                    })
+            }
+            if (preferred != null && !hasInvalidLink) {
+                OutlinedButton(onClick = onChooseMetadata, enabled = metadataEnabled) {
+                    Text("Choose AniList metadata")
                 }
             }
+        }
+        val metadataHint = when {
+            hasInvalidLink -> "Replace or remove invalid AniList links to choose metadata."
+            preferred != null -> null
+            forManga -> "Use + to add an AniList reference, or link an existing one, to choose metadata."
+            else -> "Use + to add a season from AniList, or link an existing season, to choose metadata."
+        }
+        if (metadataHint != null) {
+            Text(metadataHint, style = MaterialTheme.typography.bodySmall)
         }
         references.forEachIndexed { index, ref ->
             key(ref.editorKey) {
