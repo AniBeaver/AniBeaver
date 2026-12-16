@@ -76,7 +76,40 @@ class SettingsLayoutTest {
                 fun nodes(merged: Boolean = false) = owners.flatMap { it.getAllSemanticsNodes(mergingEnabled = merged) }
                 render()
                 val labels = nodes()
-                for (label in listOf("Export Entries", "Import Entries", "Import MyAnimeList XML", "Open Data Folder", "Reset Settings",
+                val syncEntries = nodes(merged = true).filter { node ->
+                    node.config.contains(SemanticsActions.OnClick) &&
+                        node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { "AniList" in it.text }
+                }
+                assertEquals(listOf("AniList sync"), syncEntries.flatMap {
+                    it.config[SemanticsProperties.Text].map { text -> text.text }
+                })
+                if (width == 400 && fontScale == 1.3f) {
+                    fun clickDialogAction(label: String) {
+                        val action = owners.last().getAllSemanticsNodes(mergingEnabled = true).single { node ->
+                            node.config.contains(SemanticsActions.OnClick) &&
+                                node.config.getOrNull(SemanticsProperties.Text).orEmpty().any { it.text == label }
+                        }
+                        assertTrue(action.boundsInRoot.height > 0, "$label is not visible")
+                        assertTrue(action.config[SemanticsActions.OnClick].action!!.invoke())
+                        render()
+                    }
+                    fun dialogText() = owners.last().getAllSemanticsNodes(mergingEnabled = false)
+                        .flatMap { it.config.getOrNull(SemanticsProperties.Text).orEmpty().map { text -> text.text } }
+                    clickDialogAction("AniList sync")
+                    val liveEnabled = System.getenv("ANIBEAVER_ENABLE_ANILIST_SYNC") == "1"
+                    if (!liveEnabled) assertTrue(dialogText().any { "requires an authorized AniList client" in it })
+                    assertEquals(liveEnabled, "Use authorized account" in dialogText())
+                    assertTrue("AniList access token" !in dialogText())
+                    clickDialogAction("Preview sample data")
+                    assertTrue("Linked season 1" in dialogText())
+                    clickDialogAction("Back")
+                    assertTrue("Preview sample data" in dialogText())
+                    clickDialogAction("Close")
+                    assertTrue("Settings" in dialogText())
+                    assertTrue("AniList sync" in dialogText())
+                    assertTrue("Preview sample data" !in dialogText())
+                }
+                for (label in listOf("AniList sync", "Export Entries", "Import Entries", "Import MyAnimeList XML", "Open Data Folder", "Reset Settings",
                     "Clean Up Images", "Delete All Entries", "Create Backup Now", "No rating")) {
                     val node = labels.first { it.config.getOrNull(SemanticsProperties.Text)?.any { text -> text.text == label } == true }
                     val layout = mutableListOf<TextLayoutResult>()

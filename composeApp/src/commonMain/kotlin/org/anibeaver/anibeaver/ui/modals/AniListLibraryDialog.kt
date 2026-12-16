@@ -24,7 +24,46 @@ import org.anibeaver.anibeaver.db.AniListPullSelection
 import org.anibeaver.anibeaver.ui.AnimeViewModel
 
 @Composable
-internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) {
+internal fun AniListLibraryDialog(
+    model: AnimeViewModel,
+    liveEnabled: Boolean = System.getenv("ANIBEAVER_ENABLE_ANILIST_SYNC") == "1",
+    client: AniListWatchlistClient? = null,
+    onDismiss: () -> Unit,
+) {
+    var page by remember { mutableStateOf(SyncPage.Overview) }
+    val back = { page = SyncPage.Overview }
+    when {
+        page == SyncPage.Sample -> WatchlistPreviewDialog(onBack = back, onDismiss = onDismiss)
+        page == SyncPage.Account && liveEnabled -> AniListAccountDialog(
+            model, client ?: rememberAniListWatchlistClient(), onBack = back, onDismiss = onDismiss,
+        )
+        else -> AlertDialog(
+            onDismissRequest = onDismiss,
+            title = { Text("AniList sync") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Try an offline example without connecting an account or changing either library.")
+                    Button(onClick = { page = SyncPage.Sample }) { Text("Preview sample data") }
+                    HorizontalDivider()
+                    Text("Sync an anime library", style = MaterialTheme.typography.titleSmall)
+                    Text("Pull selected progress and status into AniBeaver, import missing anime, or confirm a publish to AniList. There is no background sync.")
+                    if (liveEnabled) {
+                        Text("Live sync is opted in for this launch. Use an access token from an authorized AniList client.")
+                        OutlinedButton(onClick = { page = SyncPage.Account }) { Text("Use authorized account") }
+                    } else {
+                        Text("Live sync is off by default. Account access requires an authorized AniList client and a launch with ANIBEAVER_ENABLE_ANILIST_SYNC=1.")
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
+        )
+    }
+}
+
+private enum class SyncPage { Overview, Sample, Account }
+
+@Composable
+private fun rememberAniListWatchlistClient(): AniListWatchlistClient {
     val http = remember {
         HttpClient(CIO) {
             followRedirects = false
@@ -32,12 +71,16 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, onDismiss: () -> Unit) 
         }
     }
     DisposableEffect(http) { onDispose { http.close() } }
-    val client = remember(http) { AniListWatchlistClient(http) }
-    AniListLibraryDialog(model, client, onDismiss)
+    return remember(http) { AniListWatchlistClient(http) }
 }
 
 @Composable
-internal fun AniListLibraryDialog(model: AnimeViewModel, client: AniListWatchlistClient, onDismiss: () -> Unit) {
+private fun AniListAccountDialog(
+    model: AnimeViewModel,
+    client: AniListWatchlistClient,
+    onBack: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var credential by remember { mutableStateOf("") }
     var ready by remember { mutableStateOf<LibraryPreview?>(null) }
@@ -79,11 +122,11 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, client: AniListWatchlis
 
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("AniList library") },
+        title = { Text("AniList account sync") },
         text = {
             Column(Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Loading a preview does not change either library. Apply selected fields locally or explicitly publish them to AniList.")
-                Text("Use an access token from an AniList application you are authorized to use. It stays in memory until this dialog closes.")
+                Text("Use an access token from an authorized AniList client. The token is cleared when you leave this screen.")
                 OutlinedTextField(
                     value = credential, onValueChange = { credential = it; ready = null; pending = null },
                     label = { Text("AniList access token") }, visualTransformation = PasswordVisualTransformation(),
@@ -134,7 +177,10 @@ internal fun AniListLibraryDialog(model: AnimeViewModel, client: AniListWatchlis
         confirmButton = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
                 if (message.isNotEmpty()) Text(message, Modifier.fillMaxWidth(), style = MaterialTheme.typography.bodySmall)
-                TextButton(enabled = !busy, onClick = onDismiss) { Text("Close") }
+                Row {
+                    TextButton(enabled = !busy, onClick = onBack) { Text("Back") }
+                    TextButton(enabled = !busy, onClick = onDismiss) { Text("Close") }
+                }
             }
         },
     )

@@ -17,7 +17,7 @@ import androidx.compose.ui.unit.dp
 import org.anibeaver.anibeaver.core.sync.*
 
 @Composable
-internal fun WatchlistPreviewDialog(onDismiss: () -> Unit) {
+internal fun WatchlistPreviewDialog(onBack: () -> Unit, onDismiss: () -> Unit) {
     val rows = remember { examplePreview() }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -28,7 +28,7 @@ internal fun WatchlistPreviewDialog(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("Offline example only. No account is connected and nothing is written.")
-                Text("Pull means AniList → AniBeaver. Push means AniBeaver → AniList.")
+                Text("Pull means AniList → AniBeaver. Push (publish) means AniBeaver → AniList.")
                 rows.forEach { row ->
                     HorizontalDivider()
                     Text(row.local.label, style = MaterialTheme.typography.titleSmall)
@@ -38,6 +38,7 @@ internal fun WatchlistPreviewDialog(onDismiss: () -> Unit) {
                 }
             }
         },
+        dismissButton = { TextButton(onClick = onBack) { Text("Back") } },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Close") } },
     )
 }

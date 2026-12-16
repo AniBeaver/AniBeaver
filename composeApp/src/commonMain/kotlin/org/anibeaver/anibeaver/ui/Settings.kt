@@ -24,7 +24,6 @@ import org.anibeaver.anibeaver.ui.components.ColorPicker
 import org.anibeaver.anibeaver.ui.components.basic.IntPicker
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.showConfirmation
-import org.anibeaver.anibeaver.ui.modals.WatchlistPreviewDialog
 import org.anibeaver.anibeaver.ui.modals.AniListLibraryDialog
 import org.anibeaver.anibeaver.ui.modals.MalImportDialog
 import org.anibeaver.anibeaver.ui.theme.Typography
@@ -36,9 +35,7 @@ internal fun SettingsScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val currentSettings = settingsStore.settings
-    var showWatchlistPreview by remember { mutableStateOf(false) }
     var showAniListLibrary by remember { mutableStateOf(false) }
-    if (showWatchlistPreview) WatchlistPreviewDialog { showWatchlistPreview = false }
     if (showAniListLibrary) AniListLibraryDialog(viewModel) { showAniListLibrary = false }
 
     var restorePreview by remember { mutableStateOf<LibraryRestorePreview?>(null) }
@@ -118,12 +115,7 @@ internal fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Settings", style = Typography.headlineLarge)
-        SettingsActions {
-            if (System.getenv("ANIBEAVER_ENABLE_ANILIST_SYNC") == "1") {
-                OutlinedButton(onClick = { showAniListLibrary = true }) { Text("AniList library") }
-            }
-            TextButton(onClick = { showWatchlistPreview = true }) { Text("Try AniList sync preview") }
-        }
+        OutlinedButton(onClick = { showAniListLibrary = true }) { Text("AniList sync") }
 
         SettingsSection("Library") {
             SettingsActions {

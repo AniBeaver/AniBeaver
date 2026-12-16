@@ -25,7 +25,7 @@ Any and all concerns/suggestions with functionality/user experience/potential bu
 
 ## Experimental AniList library
 
-With an authorized AniList client, launch with `ANIBEAVER_ENABLE_ANILIST_SYNC=1` to show Settings → AniList library. Enter the access token in the app (not on the command line); it is held only while the dialog is open. Pull anime list loads a preview of missing titles. Import appends them without overwriting any existing entry linked to the same AniList ID. To publish a linked season, select its pending change and review the old and new values before confirming. Publication changes progress and status only; if either side changed since preview, refresh before trying again. There is no background publishing or deletion. Local tags, artwork, grouping and manual entries are never sent.
+Open Settings → AniList sync to try a sample review without an account. To use your own anime list with an authorized AniList client, launch with `ANIBEAVER_ENABLE_ANILIST_SYNC=1` and enter the access token in the app, not on the command line. The token is held only while the account screen is open. Loading your list is read-only. You can import missing titles, apply selected incoming progress or status, or confirm individual changes to publish. Refresh the review if either side has changed. There is no automatic sync or deletion. Local tags, artwork, grouping and manual entries are never sent.
 
 ## Download a development build
 
