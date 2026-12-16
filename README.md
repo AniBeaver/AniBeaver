@@ -33,7 +33,7 @@ Open [Desktop CI](https://github.com/AniBeaver/AniBeaver/actions/workflows/deskt
 
 ## Linux desktop scaling
 
-If the interface is too small or too large, set `ANIBEAVER_UI_SCALE` for the launcher, for example `ANIBEAVER_UI_SCALE=1.5 ./AniBeaver`. On Linux, whole-number overrides scale the JVM window; fractional overrides scale Compose content without rounding. Explicit Java settings (`-Dsun.java2d.uiScale=…` or `-Dsun.java2d.uiScale.enabled=false`) take priority.
+If the interface is too small or too large, set `ANIBEAVER_UI_SCALE` from `0.5` to `4` before launching. For example, `ANIBEAVER_UI_SCALE=0.75 ./AniBeaver` makes the interface smaller and `ANIBEAVER_UI_SCALE=1.5 ./AniBeaver` makes it larger. On Linux, whole-number overrides scale the JVM window; fractional overrides scale Compose content without rounding. Explicit Java settings (`-Dsun.java2d.uiScale=…` or `-Dsun.java2d.uiScale.enabled=false`) take priority.
 
 Without an app override, AniBeaver uses the focused monitor's scale at startup on Hyprland when `xwayland:force_zero_scaling` is enabled and `hyprctl` can report the scale. Otherwise it leaves the default unchanged. `QT_SCALE_FACTOR` is not used.
 

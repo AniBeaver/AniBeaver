@@ -15,6 +15,20 @@ class DesktopUiScaleTest {
     }
 
     @Test
+    fun explicitCompactScaleShrinksComposeContentWithoutShrinkingTheAwtWindow() {
+        for (scale in listOf(0.5f, 0.75f)) {
+            val env = linuxSession + ("ANIBEAVER_UI_SCALE" to scale.toString())
+            val override = fractionalContentScale("Linux", null, null, env)
+            assertEquals(scale, override)
+            val content = desktopContentDensity(Density(1f, 1.2f), override)
+            assertEquals(scale, content.density)
+            assertEquals(1.2f, content.fontScale)
+        }
+        assertNull(fractionalContentScale("Linux", null, null, mapOf("ANIBEAVER_UI_SCALE" to "0.49")))
+        assertNull(fractionalContentScale("Linux", "1", null, mapOf("ANIBEAVER_UI_SCALE" to "0.75")))
+    }
+
+    @Test
     fun explicitScaleWinsOverHyprland() {
         assertEquals(
             "1",

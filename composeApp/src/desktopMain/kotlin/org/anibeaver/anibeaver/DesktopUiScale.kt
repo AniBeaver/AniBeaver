@@ -64,7 +64,8 @@ private fun scaleForAwt(scale: Double?): String? = scale
 
 internal fun fractionalContentScale(os: String, javaScale: String?, javaScaleEnabled: String?, env: Map<String, String>): Float? {
     if (os != "Linux" || javaScale != null || (javaScaleEnabled != null && javaScaleEnabled != "true")) return null
-    return env["ANIBEAVER_UI_SCALE"]?.trim()?.toFloatOrNull()?.takeIf { it in 1f..4f && it % 1f != 0f }
+    // Keep the native surface at 1× for fractional overrides, including compact content.
+    return env["ANIBEAVER_UI_SCALE"]?.trim()?.toFloatOrNull()?.takeIf { it in 0.5f..4f && it % 1f != 0f }
 }
 
 internal fun desktopContentDensity(density: Density, scale: Float?): Density =
