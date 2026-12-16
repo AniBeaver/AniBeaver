@@ -232,9 +232,14 @@ class LibraryQuickProgressTest {
         assertEquals(listOf(3, 6, 7), entry?.references?.map { it.progress })
         assertEquals(listOf(3, 6, 7), runBlocking { model.animeDao.progressParts(1).map { it.progress } })
         click("Undo")
+        // Dismissing the snackbar does not finish the Room write or re-enable +1.
+        awaitState("manga part progress restored") {
+            EntriesController.getEntryDataById(1)?.references?.map { it.progress } == listOf(3, 5, 7)
+        }
         awaitText("Undo", visible = false)
         assertEquals(listOf(3, 5, 7), runBlocking { model.animeDao.progressParts(1).map { it.progress } })
 
+        awaitEnabled("+1")
         click("+1")
         awaitEnabled("Part 1 · Opening")
         click("Part 1 · Opening")
