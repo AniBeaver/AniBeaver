@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import org.anibeaver.anibeaver.core.EntriesController
+import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.db.canIncrementProgress
 import org.anibeaver.anibeaver.ui.components.CardGroup
@@ -78,7 +79,9 @@ fun EntriesScreen(
     var editorSaving by remember { mutableStateOf(false) }
     var editorSaveResult by remember { mutableStateOf<EditorSaveResult?>(null) }
     var showManageTags by remember { mutableStateOf(false) }
-    var showFilter by remember { mutableStateOf(false) }
+    var filterDraftRevision by remember(viewModel, forManga) { mutableStateOf<Long?>(null) }
+    val draftRevision = filterDraftRevision
+    val tagFilterRevision by viewModel.tagFilterRevision.collectAsState()
     var showNewTagPopupFromManage by remember { mutableStateOf(false) }
     var newTagTypeFromManage by remember { mutableStateOf(TagType.GENRE) }
     var creatingTag by remember { mutableStateOf(false) }
@@ -124,10 +127,14 @@ fun EntriesScreen(
             EntriesController.entriesVersion // trigger recomposition on version change
             val currentEntryType = if (forManga) EntryType.Manga else EntryType.Anime
             val entriesOfCurrentType = EntriesController.entries.filter { it.entryData.type == currentEntryType }
-            val filteredEntries = entriesOfCurrentType.filter { it.matchesFilter(filterState.filterData) }
+            val applied = filterState.filterData ?: defaultFilterData
+            val catalog = if (applied.selectedTagIds.isEmpty()) emptyList() else TagsController.tags.toList()
+            val tagTypes = remember(catalog) { catalog.associate { it.id to it.type } }
+            val criteria = remember(applied, tagTypes, currentEntryType) { applied.activeCriteria(tagTypes, currentEntryType) }
+            val matchesFilters = remember(applied, tagTypes, currentEntryType) { applied.entryPredicate(tagTypes, currentEntryType) }
             val query = titleSearch.trim()
-            val matchingEntries = if (query.isEmpty()) filteredEntries else filteredEntries.filter {
-                it.entryData.title?.contains(query, ignoreCase = true) == true
+            val matchingEntries = entriesOfCurrentType.filter {
+                matchesFilters(it.entryData) && (query.isEmpty() || it.entryData.title?.contains(query, ignoreCase = true) == true)
             }
 
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -168,14 +175,10 @@ fun EntriesScreen(
                             TextButton(onClick = { titleSearch = "" }) { Text("Clear search") }
                         }
                     }
-                    TextButton(onClick = { showFilter = true }) { Text("Filter entries") }
+                    TextButton(onClick = { filterDraftRevision = viewModel.tagFilterRevision.value }) { Text("Filter entries") }
                     TextButton(onClick = { showManageTags = true }) { Text("Manage tags") }
-                    FilterInfo(
-                        filteredCount = filteredEntries.size,
-                        hiddenCount = entriesOfCurrentType.size - filteredEntries.size,
-                        onClearFilters = { filterState.clear() }
-                    )
                 }
+                FilterInfo(criteria, matchingEntries.size, entriesOfCurrentType.size, filterState::clear)
 
                 Card {
                     FlowRow(
@@ -258,16 +261,20 @@ fun EntriesScreen(
                 createdTag = createdTag,
             )
 
-            FilterPopup(
-                show = showFilter,
-                onDismiss = { showFilter = false },
-                onConfirm = { data ->
-                    filterState.onFilterChange(data)
-                    showFilter = false
-                },
-                initialFilter = filterState.filterData,
-                forManga = forManga
-            )
+            if (draftRevision != null && draftRevision == tagFilterRevision) key(draftRevision) {
+                FilterPopup(
+                    show = true,
+                    onDismiss = { filterDraftRevision = null },
+                    onConfirm = { data ->
+                        if (draftRevision == viewModel.tagFilterRevision.value) {
+                            filterState.onFilterChange(data)
+                            filterDraftRevision = null
+                        }
+                    },
+                    initialFilter = filterState.filterData,
+                    forManga = forManga,
+                )
+            }
             NewTagPopup(
                 show = showNewTagPopupFromManage,
                 onDismiss = { if (!creatingTag) showNewTagPopupFromManage = false },
@@ -443,18 +450,24 @@ private fun EntryQuickProgress(entry: Entry, forManga: Boolean, actions: QuickPr
 
 @Composable
 private fun FilterInfo(
-    filteredCount: Int,
-    hiddenCount: Int,
+    criteria: List<String>,
+    matchingCount: Int,
+    totalCount: Int,
     onClearFilters: () -> Unit
 ) {
-    if (hiddenCount > 0) {
-        val entryWord = if (filteredCount == 1) "entry" else "entries"
-        val hiddenWord = if (hiddenCount == 1) "entry" else "entries"
-        Text(
-            "Filters match $filteredCount $entryWord. $hiddenCount $hiddenWord hidden.",
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+    if (criteria.isEmpty()) return
+    FlowRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        val count = "${criteria.size} active ${if (criteria.size == 1) "criterion" else "criteria"}"
+        Text("$count · Results: $matchingCount of $totalCount", style = MaterialTheme.typography.labelLarge)
         TextButton(onClick = onClearFilters) { Text("Clear filters") }
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        criteria.forEach { label ->
+            Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+        }
     }
 }
 

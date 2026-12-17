@@ -42,8 +42,8 @@ class LibraryLayoutTest {
     @Test
     fun filterAndTagManagementRemainSeparateActions() = withLibrary(EntryData(title = "Sample series"), width = 400) {
         click("Filter entries")
-        assertVisible("Filter Entries", "Reset all filters")
-        click("Close")
+        assertVisible("Filter Entries", "Reset", "Apply filters")
+        click("Cancel")
         assertHidden("Filter Entries")
 
         click("Manage tags")

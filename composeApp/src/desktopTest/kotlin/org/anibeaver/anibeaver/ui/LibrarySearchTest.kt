@@ -114,24 +114,26 @@ class LibrarySearchTest {
 internal fun withLibrary(vararg entries: EntryData, width: Int = 720, test: LibraryScene.() -> Unit) =
     withLibrary(*entries, width = width, density = Density(1f), test = test)
 
-internal fun withLibrary(vararg entries: EntryData, width: Int, density: Density, test: LibraryScene.() -> Unit) {
+internal fun withLibrary(vararg entries: EntryData, width: Int, density: Density, height: Int = 1450, test: LibraryScene.() -> Unit) {
     FileKit.init(appId = "AniBeaver-LibraryBrowsingTest")
     startKoin { modules(module { single<RoomDatabase.Builder<AppDatabase>> { Room.inMemoryDatabaseBuilder<AppDatabase>() } }) }
     try {
         EntriesController.clearAllEntries()
         entries.forEach { EntriesController.addEntry(entryData = it) }
-        LibraryScene(width, density).use(test)
+        LibraryScene(width, density, height).use(test)
     } finally {
         EntriesController.clearAllEntries()
         stopKoin()
     }
 }
 
-internal class LibraryScene(width: Int, density: Density, val model: AnimeViewModel = AnimeViewModel()) : AutoCloseable {
+internal class LibraryScene(
+    width: Int, density: Density, height: Int = 1450, val model: AnimeViewModel = AnimeViewModel(),
+) : AutoCloseable {
     var forManga by mutableStateOf(false)
     private val owners = mutableListOf<SemanticsOwner>()
     private val scene = CanvasLayersComposeScene(
-        size = IntSize(width, 1450), density = density, coroutineContext = Dispatchers.Unconfined,
+        size = IntSize(width, height), density = density, coroutineContext = Dispatchers.Unconfined,
         platformContext = object : PlatformContext by PlatformContext.Empty {
             override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
                 override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) { owners += semanticsOwner }
@@ -141,7 +143,7 @@ internal class LibraryScene(width: Int, density: Density, val model: AnimeViewMo
             }
         }
     )
-    private val surface = Surface.makeRasterN32Premul(width, 1450)
+    private val surface = Surface.makeRasterN32Premul(width, height)
     private var time = 0L
 
     init {
@@ -153,9 +155,18 @@ internal class LibraryScene(width: Int, density: Density, val model: AnimeViewMo
         render()
     }
 
-    fun render() = repeat(5) { time += 16_000_000L; scene.render(surface.canvas.asComposeCanvas(), time) }
+    fun render(frames: Int = 5) = repeat(frames) { time += 16_000_000L; scene.render(surface.canvas.asComposeCanvas(), time) }
+
+    fun resize(width: Int, height: Int) {
+        scene.size = IntSize(width, height)
+        render()
+    }
 
     fun nodes(merged: Boolean = false) = owners.flatMap { it.getAllSemanticsNodes(mergingEnabled = merged) }
+
+    fun dialogNodes(merged: Boolean = false) = if (owners.size > 1) {
+        owners.last().getAllSemanticsNodes(mergingEnabled = merged)
+    } else emptyList()
 
     private fun SemanticsNode.hasText(label: String) =
         config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -100,6 +101,16 @@ class AnimeViewModel(
 
     private val _mangaFilterData = MutableStateFlow<FilterData?>(defaultFilterData)
     val mangaFilterData: StateFlow<FilterData?> = _mangaFilterData
+
+    private val _tagFilterRevision = MutableStateFlow(0L)
+    internal val tagFilterRevision: StateFlow<Long> = _tagFilterRevision
+
+    private fun clearSelectedTagFilters() {
+        _animeFilterData.update { it?.copy(selectedTagIds = emptyList()) }
+        _mangaFilterData.update { it?.copy(selectedTagIds = emptyList()) }
+        // A replacement can reuse old IDs, even when only the open draft selected them.
+        _tagFilterRevision.update { it + 1 }
+    }
 
     private val _animeCollapsedStatuses = MutableStateFlow<Set<Int>>(emptySet())
     val animeCollapsedStatuses: StateFlow<Set<Int>> = _animeCollapsedStatuses
@@ -350,7 +361,8 @@ class AnimeViewModel(
                         recoveryBackup = if (createRecoveryBackup) ExportController::createRecoveryBackup else null,
                         imagesDir = if (supportsPortableArtwork) ({ Path.of(ImageController.imagesDir.absolutePath()) }) else null,
                     )
-                    // The replacement is durable here. Any post-commit state changes belong before reload.
+                    // Invalidate reviewed IDs after commit, including when the new cache cannot load.
+                    clearSelectedTagFilters()
                     try {
                         reloadTagsAndEntries(beforePublish = beforePublish)
                         LibraryRestoreOutcome(path)
@@ -363,6 +375,7 @@ class AnimeViewModel(
                         }
                         LibraryRestoreOutcome(path, refreshFailed = true)
                     }
+
                 }
             }
             Result.success(outcome)

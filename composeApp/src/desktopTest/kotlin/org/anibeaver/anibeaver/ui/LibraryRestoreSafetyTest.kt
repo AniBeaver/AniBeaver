@@ -226,7 +226,7 @@ class LibraryRestoreSafetyTest {
             }
             try {
                 val tagId = TagsController.addTag("Original tag", "#AABBCC", TagType.GENRE)
-                LibraryScene(720, Density(1f), model).use { scene ->
+                LibraryScene(720, Density(1f), model = model).use { scene ->
                     model.upsertAnimeEntry(null, EntryData(title = "Original", genreIds = listOf(tagId)))
                     scene.drainWrites()
                     scene.assertVisible("Original")

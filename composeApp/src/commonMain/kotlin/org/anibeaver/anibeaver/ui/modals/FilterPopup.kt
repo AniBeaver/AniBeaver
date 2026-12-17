@@ -1,442 +1,413 @@
 package org.anibeaver.anibeaver.ui.modals
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.TagsController
-import org.anibeaver.anibeaver.core.datastructures.FilterData
-import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
-import org.anibeaver.anibeaver.core.datastructures.Status
-import org.anibeaver.anibeaver.core.datastructures.TagType
-import org.anibeaver.anibeaver.ui.components.basic.FloatPicker
-import org.anibeaver.anibeaver.ui.components.basic.YearPicker
+import org.anibeaver.anibeaver.core.datastructures.*
+import org.anibeaver.anibeaver.ui.components.parseHexColor
 
-private const val MIN_YEAR = 1900
-private const val MAX_YEAR = 2100
-private const val MIN_RATING = 0f
-private const val MAX_RATING = 10f
+val defaultFilterData = FilterData()
 
-object FilterDefaults {
-    val DEFAULT_MIN_YEAR = MIN_YEAR.toString()
-    val DEFAULT_MAX_YEAR = MAX_YEAR.toString()
-    val DEFAULT_MIN_RATING = MIN_RATING
-    val DEFAULT_MAX_RATING = MAX_RATING
-    fun defaultStatus() = Status.entries.toList()
-    fun defaultSchedule() = ReleaseSchedule.entries.toList()
-    fun defaultTagIds() = TagsController.tags.sortedBy { it.name }.map { it.id }
-
-    fun resetFilter(onChange: (FilterData) -> Unit) {
-        onChange(
-            FilterData(
-                selectedStatus = defaultStatus(),
-                selectedSchedule = defaultSchedule(),
-                minYear = DEFAULT_MIN_YEAR,
-                maxYear = DEFAULT_MAX_YEAR,
-                minRating = DEFAULT_MIN_RATING,
-                maxRating = DEFAULT_MAX_RATING,
-                selectedTagIds = defaultTagIds()
-            )
-        )
-    }
-}
-
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FilterPopup(
     show: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (FilterData) -> Unit,
     initialFilter: FilterData? = null,
-    forManga: Boolean = false
+    forManga: Boolean = false,
 ) {
     if (!show) return
 
-    data class FilterUiState(
-        var selectedStatus: List<Status>,
-        var selectedSchedule: List<ReleaseSchedule>,
-        var minYear: String?,
-        var maxYear: String?,
-        var minRating: Float?,
-        var maxRating: Float?,
-        var selectedTagIds: List<Int>,
-        var selectedTab: Int
-    )
-
-    val allTags = remember { TagsController.tags.sortedBy { it.name } }
-    var state by remember {
-        mutableStateOf(
-            FilterUiState(
-                selectedStatus = initialFilter?.selectedStatus ?: defaultFilterData.selectedStatus,
-                selectedSchedule = initialFilter?.selectedSchedule ?: defaultFilterData.selectedSchedule,
-                minYear = initialFilter?.minYear ?: defaultFilterData.minYear,
-                maxYear = initialFilter?.maxYear ?: defaultFilterData.maxYear,
-                minRating = initialFilter?.minRating ?: defaultFilterData.minRating,
-                maxRating = initialFilter?.maxRating ?: defaultFilterData.maxRating,
-                selectedTagIds = initialFilter?.selectedTagIds ?: defaultFilterData.selectedTagIds,
-                selectedTab = 0
-            )
-        )
+    val entryType = if (forManga) EntryType.Manga else EntryType.Anime
+    val catalog = TagsController.tags.toList()
+    val tagTypes = remember(catalog) { catalog.associate { it.id to it.type } }
+    val tags = remember(catalog, entryType) {
+        catalog.filter { it.type.appliesTo(entryType) }.sortedBy { it.name.lowercase() }
     }
-    val tabTitles = listOf("General", "Tags")
+    val initial = initialFilter ?: defaultFilterData
+    var filter by remember { mutableStateOf(initial) }
+    var years by remember { mutableStateOf(FilterBounds(initial.minYear.orEmpty(), initial.maxYear.orEmpty())) }
+    var ratings by remember {
+        mutableStateOf(FilterBounds(initial.minRating?.toString().orEmpty(), initial.maxRating?.toString().orEmpty()))
+    }
+    var tagsTab by remember { mutableStateOf(false) }
+    var tagQuery by remember { mutableStateOf("") }
+    val generalScroll = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val ratingFocus = remember { BoundsFocus() }
+    val yearFocus = remember { BoundsFocus() }
+    val yearsResult = years.validate("year", "Enter a year from 1 to 9999.", ::parseFilterYear)
+    val ratingsResult = ratings.validate("rating", "Enter a finite, non-negative rating.", ::parseFilterRating)
+    val invalidBounds = yearsResult.error != null || ratingsResult.error != null
+    val selectedTagIds = filter.applicableTagIds(tagTypes, entryType)
+    val unavailableTags = filter.hasUnavailableTags(tagTypes, entryType)
+    val valid = !invalidBounds && !unavailableTags
 
-    AlertDialog(
-        modifier = Modifier.width(700.dp).height(800.dp),
-        onDismissRequest = {},
-        confirmButton = {
-            Button(
-                onClick = {
-                    onConfirm(
-                        FilterData(
-                            state.selectedStatus,
-                            state.selectedSchedule,
-                            state.minYear,
-                            state.maxYear,
-                            state.minRating,
-                            state.maxRating,
-                            state.selectedTagIds
-                        )
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(
+            modifier = Modifier.padding(8.dp).widthIn(max = 660.dp).heightIn(max = 640.dp).fillMaxSize()
+                .semantics { paneTitle = "Filter Entries" },
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            shape = MaterialTheme.shapes.extraLarge,
+        ) {
+            BoxWithConstraints(Modifier.fillMaxSize()) {
+                val compact = maxHeight < 320.dp * LocalDensity.current.fontScale
+                val buttonPadding = if (compact) PaddingValues(horizontal = 12.dp) else ButtonDefaults.ContentPadding
+                Column(Modifier.fillMaxSize()) {
+                    if (!compact) Text(
+                        "Filter Entries",
+                        style = MaterialTheme.typography.headlineSmall,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp).semantics { heading() },
                     )
-                }) {
-                Text("Filter")
-            }
-        },
-        dismissButton = {
-            Button(onClick = onDismiss) {
-                Text("Close")
-            }
-        },
-        title = {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Filter Entries")
-                Button(
-                    onClick = {
-                        state = state.copy(
-                            selectedStatus = FilterDefaults.defaultStatus(),
-                            selectedSchedule = FilterDefaults.defaultSchedule(),
-                            minYear = FilterDefaults.DEFAULT_MIN_YEAR,
-                            maxYear = FilterDefaults.DEFAULT_MAX_YEAR,
-                            minRating = FilterDefaults.DEFAULT_MIN_RATING,
-                            maxRating = FilterDefaults.DEFAULT_MAX_RATING,
-                            selectedTagIds = listOf()
-                        )
-                    },
-                    modifier = Modifier.height(36.dp)
-                ) {
-                    Text("Reset all filters")
-                }
-            }
-        },
-        text = {
-            Column(
-                modifier = Modifier.fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                Surface(
-                    tonalElevation = 2.dp, modifier = Modifier.fillMaxWidth()
-                ) {
-                    TabRow(
-                        selectedTabIndex = state.selectedTab,
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        containerColor = MaterialTheme.colorScheme.surface,
-                        contentColor = MaterialTheme.colorScheme.onSurface
+                    SecondaryTabRow(
+                        selectedTabIndex = if (tagsTab) 1 else 0,
+                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ) {
-                        tabTitles.forEachIndexed { index, title ->
-                            Tab(
-                                selected = state.selectedTab == index,
-                                onClick = { state = state.copy(selectedTab = index) },
-                                text = { Text(title, style = MaterialTheme.typography.labelLarge) },
-                                selectedContentColor = MaterialTheme.colorScheme.primary,
-                                unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-                Box(modifier = Modifier.weight(1f, fill = true)) {
-                    when (state.selectedTab) {
-                        0 -> FilterGeneralTab(
-                            selectedStatus = state.selectedStatus,
-                            onStatusChange = { state = state.copy(selectedStatus = it) },
-                            selectedSchedule = state.selectedSchedule,
-                            onScheduleChange = { state = state.copy(selectedSchedule = it) },
-                            minYear = state.minYear,
-                            onMinYearChange = { state = state.copy(minYear = it) },
-                            maxYear = state.maxYear,
-                            onMaxYearChange = { state = state.copy(maxYear = it) },
-                            minRating = state.minRating,
-                            onMinRatingChange = { state = state.copy(minRating = it) },
-                            maxRating = state.maxRating,
-                            onMaxRatingChange = { state = state.copy(maxRating = it) },
-                            onResetMinMax = {
-                                state = state.copy(
-                                    minYear = FilterDefaults.DEFAULT_MIN_YEAR,
-                                    maxYear = FilterDefaults.DEFAULT_MAX_YEAR,
-                                    minRating = FilterDefaults.DEFAULT_MIN_RATING,
-                                    maxRating = FilterDefaults.DEFAULT_MAX_RATING
-                                )
-                            })
-
-                        1 -> TagCheckboxRow(
-                            allTags = allTags,
-                            selectedTagIds = state.selectedTagIds,
-                            onChange = { state = state.copy(selectedTagIds = it) },
-                            forManga = forManga
+                        Tab(
+                            selected = !tagsTab,
+                            onClick = {
+                                tagsTab = false
+                                if (invalidBounds) scope.launch { generalScroll.scrollTo(0) }
+                            },
+                            text = { FilterTabLabel("General", invalidBounds) },
+                        )
+                        Tab(
+                            selected = tagsTab,
+                            onClick = { tagsTab = true },
+                            text = { FilterTabLabel("Tags", unavailableTags) },
                         )
                     }
-                }
-            }
-        })
-}
-
-@Composable
-private fun FilterGeneralTab(
-    selectedStatus: List<Status>,
-    onStatusChange: (List<Status>) -> Unit,
-    selectedSchedule: List<ReleaseSchedule>,
-    onScheduleChange: (List<ReleaseSchedule>) -> Unit,
-    minYear: String?,
-    onMinYearChange: (String?) -> Unit,
-    maxYear: String?,
-    onMaxYearChange: (String?) -> Unit,
-    minRating: Float?,
-    onMinRatingChange: (Float?) -> Unit,
-    maxRating: Float?,
-    onMaxRatingChange: (Float?) -> Unit,
-    onResetMinMax: () -> Unit
-) {
-    val scrollState = rememberScrollState()
-    Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxSize().verticalScroll(scrollState)
-    ) {
-        RatingFilterRow(
-            minRating = minRating,
-            onMinRatingChange = onMinRatingChange,
-            maxRating = maxRating,
-            onMaxRatingChange = onMaxRatingChange
-        )
-        YearFilterRow(
-            minYear = minYear, onMinYearChange = onMinYearChange, maxYear = maxYear, onMaxYearChange = onMaxYearChange
-        )
-        HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        FilterCheckboxRow(
-            label = "Status", entries = Status.entries.toList(), selected = selectedStatus, onChange = onStatusChange
-        )
-        FilterCheckboxRow(
-            label = "Schedule",
-            entries = ReleaseSchedule.entries.toList(),
-            selected = selectedSchedule,
-            onChange = onScheduleChange
-        )
-    }
-}
-
-@Composable
-private fun RatingFilterRow(
-    minRating: Float?, onMinRatingChange: (Float?) -> Unit, maxRating: Float?, onMaxRatingChange: (Float?) -> Unit
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.width(100.dp)) {
-            Text("Rating:")
-            Button(
-                onClick = { onMinRatingChange(MIN_RATING); onMaxRatingChange(MAX_RATING) },
-                modifier = Modifier.align(Alignment.Start).padding(top = 4.dp).height(32.dp)
-            ) {
-                Text("Reset")
-            }
-        }
-        FloatPicker(
-            value = minRating ?: MIN_RATING,
-            onValueChange = { onMinRatingChange(it) },
-            modifier = Modifier.weight(1f),
-            label = "Min"
-        )
-        Spacer(Modifier.width(16.dp))
-        FloatPicker(
-            value = maxRating ?: MAX_RATING,
-            onValueChange = { onMaxRatingChange(it) },
-            modifier = Modifier.weight(1f),
-            label = "Max"
-        )
-    }
-}
-
-@Composable
-private fun YearFilterRow(
-    minYear: String?, onMinYearChange: (String?) -> Unit, maxYear: String?, onMaxYearChange: (String?) -> Unit
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-        Column(modifier = Modifier.width(100.dp)) {
-            Text("Year:")
-            Button(
-                onClick = { onMinYearChange(MIN_YEAR.toString()); onMaxYearChange(MAX_YEAR.toString()) },
-                modifier = Modifier.align(Alignment.Start).padding(top = 4.dp).height(32.dp)
-            ) {
-                Text("Reset")
-            }
-        }
-        YearPicker(
-            value = minYear ?: "", onValueChange = { onMinYearChange(it.ifBlank { null }) }, onIncrement = {
-                val year = (minYear?.toIntOrNull() ?: MIN_YEAR) + 1
-                onMinYearChange(year.coerceAtMost((maxYear?.toIntOrNull() ?: MAX_YEAR)).toString())
-            }, onDecrement = {
-                val year = (minYear?.toIntOrNull() ?: MIN_YEAR) - 1
-                onMinYearChange(year.coerceAtLeast(MIN_YEAR).toString())
-            }, modifier = Modifier.weight(1f), label = "Min"
-        )
-        Spacer(Modifier.width(16.dp))
-        YearPicker(
-            value = maxYear ?: "", onValueChange = { onMaxYearChange(it.ifBlank { null }) }, onIncrement = {
-                val year = (maxYear?.toIntOrNull() ?: MAX_YEAR) + 1
-                onMaxYearChange(year.coerceAtMost(MAX_YEAR).toString())
-            }, onDecrement = {
-                val year = (maxYear?.toIntOrNull() ?: MAX_YEAR) - 1
-                onMaxYearChange(year.coerceAtLeast((minYear?.toIntOrNull() ?: MIN_YEAR)).toString())
-            }, modifier = Modifier.weight(1f), label = "Max"
-        )
-    }
-}
-
-@Composable
-private fun <T> FilterCheckboxRow(
-    label: String, entries: List<T>, selected: List<T>, onChange: (List<T>) -> Unit
-) where T : Enum<T> {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(label, modifier = Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { //TODO: replace these with SectionWithCheckall
-                Button(onClick = { onChange(emptyList()) }, modifier = Modifier.height(32.dp)) {
-                    Text("Uncheck all")
-                }
-                Button(onClick = { onChange(entries.toList()) }, modifier = Modifier.height(32.dp)) {
-                    Text("Check all")
-                }
-
-            }
-        }
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            entries.forEach { entry ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = selected.contains(entry), onCheckedChange = { checked ->
-                            onChange(
-                                if (checked) selected + entry else selected - entry
-                            )
-                        })
-                    Text(entry.toString())
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TagCheckboxSection( //TODO: could also be a SectionWithCheckAll, refactor
-    label: String,
-    tags: List<org.anibeaver.anibeaver.core.datastructures.Tag>,
-    selectedTagIds: List<Int>,
-    onChange: (List<Int>) -> Unit
-) {
-    val sectionTagIds = tags.map { it.id }
-    selectedTagIds.filter { it in sectionTagIds }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(label, modifier = Modifier.weight(1f))
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Button(
-                    onClick = {
-                        onChange(selectedTagIds - sectionTagIds)
-                    }, modifier = Modifier.height(32.dp)
-                ) {
-                    Text("Uncheck all")
-                }
-                Button(
-                    onClick = {
-                        onChange((selectedTagIds - sectionTagIds) + sectionTagIds)
-                    }, modifier = Modifier.height(32.dp)
-                ) {
-                    Text("Check all")
-                }
-            }
-        }
-        androidx.compose.foundation.layout.FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            tags.forEach { tag ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = selectedTagIds.contains(tag.id), onCheckedChange = { checked ->
-                            onChange(
-                                if (checked) selectedTagIds + tag.id else selectedTagIds - tag.id
-                            )
-                        })
-                    Text(
-                        tag.name, color = try {
-                            Color(tag.color.removePrefix("#").toLong(16) or 0xFF000000)
-                        } catch (_: Exception) {
-                            Color.Unspecified
+                    if (tagsTab) {
+                        TagFilters(
+                            modifier = Modifier.weight(1f),
+                            tags = tags,
+                            query = tagQuery,
+                            onQuery = { tagQuery = it },
+                            scrollSearch = compact,
+                            selectedIds = selectedTagIds,
+                            unavailableTags = unavailableTags,
+                            onClearUnavailable = { filter = filter.copy(selectedTagIds = selectedTagIds) },
+                            onToggleTag = { id ->
+                                val ids = filter.selectedTagIds
+                                filter = filter.copy(selectedTagIds = if (id in ids) ids - id else ids + id)
+                            },
+                            mode = filter.tagMatchMode,
+                            onMode = { filter = filter.copy(tagMatchMode = it) },
+                        )
+                    } else {
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(generalScroll).padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            if (invalidBounds) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (ratingsResult.error != null) TextButton(onClick = { scope.launch { ratingFocus.fix(ratingsResult) } }) {
+                                    Text("Fix rating")
+                                }
+                                if (yearsResult.error != null) TextButton(onClick = { scope.launch { yearFocus.fix(yearsResult) } }) {
+                                    Text("Fix year")
+                                }
+                            }
+                            MultiChoiceFilters("Status", Status.entries, filter.selectedStatus) { filter = filter.copy(selectedStatus = it) }
+                            BoundsFields(
+                                "Rating", ratings, ratingsResult, ratingFocus, KeyboardType.Decimal,
+                                "Leave either bound blank for no limit. A bound excludes unrated titles.",
+                            ) { ratings = it }
+                            BoundsFields(
+                                "Year", years, yearsResult, yearFocus, KeyboardType.Number,
+                                "Leave either bound blank for no limit. Grouped years match if they overlap; a bound excludes unknown years.",
+                            ) { years = it }
+                            MultiChoiceFilters("Schedule", ReleaseSchedule.entries, filter.selectedSchedule) {
+                                filter = filter.copy(selectedSchedule = it)
+                            }
+                            FilterSection("AniList link", "Linked titles have at least one valid AniList reference.") {
+                                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    AniListLinkFilter.entries.forEach { option ->
+                                        FilterChip(
+                                            selected = filter.linkFilter == option,
+                                            onClick = { filter = filter.copy(linkFilter = option) },
+                                            label = { Text(option.name) },
+                                        )
+                                    }
+                                }
+                            }
                         }
+                    }
+                    HorizontalDivider()
+                    FlowRow(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                    ) {
+                        TextButton(contentPadding = buttonPadding, onClick = {
+                            filter = defaultFilterData
+                            ratings = FilterBounds()
+                            years = FilterBounds()
+                            tagQuery = ""
+                        }) { Text("Reset") }
+                        OutlinedButton(onClick = onDismiss, contentPadding = buttonPadding) { Text("Cancel") }
+                        Button(
+                            enabled = valid,
+                            contentPadding = buttonPadding,
+                            onClick = {
+                                if (valid) onConfirm(
+                                    filter.copy(
+                                        minYear = yearsResult.minimum?.toString(), maxYear = yearsResult.maximum?.toString(),
+                                        minRating = ratingsResult.minimum, maxRating = ratingsResult.maximum,
+                                        selectedTagIds = selectedTagIds,
+                                    ),
+                                )
+                            },
+                        ) { Text("Apply filters") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun FilterTabLabel(label: String, needsAttention: Boolean) {
+    BadgedBox(
+        modifier = Modifier.semantics { if (needsAttention) stateDescription = "Needs attention" },
+        badge = { if (needsAttention) Badge { Text("!", Modifier.clearAndSetSemantics { }) } },
+    ) { Text(label) }
+}
+
+@Composable
+private fun FilterSection(title: String, help: String? = null, content: @Composable () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.titleSmall, modifier = Modifier.semantics { heading() })
+        if (help != null) Text(help, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        content()
+    }
+}
+
+@Composable
+private fun <T> MultiChoiceFilters(label: String, options: List<T>, selected: List<T>, onChange: (List<T>) -> Unit) {
+    FilterSection(label, "Choose any; none selected means no restriction.") {
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            options.forEach { option ->
+                FilterChip(
+                    selected = option in selected,
+                    onClick = { onChange(if (option in selected) selected - option else selected + option) },
+                    label = { Text(option.toString()) },
+                )
+            }
+        }
+    }
+}
+
+private data class FilterBounds(val minimum: String = "", val maximum: String = "") {
+    fun <T : Comparable<T>> validate(label: String, invalidMessage: String, parse: (String) -> T?): BoundsResult<T> {
+        val min = minimum.trim().let(parse)
+        val max = maximum.trim().let(parse)
+        val minInvalid = min == null && minimum.isNotBlank()
+        val maxInvalid = max == null && maximum.isNotBlank()
+        val inverted = min != null && max != null && min > max
+        val error = when {
+            minInvalid || maxInvalid -> invalidMessage
+            inverted -> "Minimum $label must not exceed maximum $label."
+            else -> null
+        }
+        return BoundsResult(min, max, minInvalid || inverted, maxInvalid || inverted, error)
+    }
+}
+
+private data class BoundsResult<T>(
+    val minimum: T?, val maximum: T?, val minimumInvalid: Boolean, val maximumInvalid: Boolean, val error: String?,
+)
+
+private class BoundsFocus {
+    val minimum = BoundFieldTarget()
+    val maximum = BoundFieldTarget()
+
+    suspend fun fix(validation: BoundsResult<*>) {
+        val target = if (validation.minimumInvalid) minimum else maximum
+        target.reveal.bringIntoView()
+        target.focus.requestFocus()
+    }
+}
+
+private class BoundFieldTarget {
+    val focus = FocusRequester()
+    val reveal = BringIntoViewRequester()
+
+    fun attach(modifier: Modifier): Modifier = modifier.focusRequester(focus).bringIntoViewRequester(reveal)
+}
+
+@Composable
+private fun BoundsFields(
+    label: String,
+    bounds: FilterBounds,
+    validation: BoundsResult<*>,
+    focus: BoundsFocus,
+    keyboardType: KeyboardType,
+    help: String,
+    onChange: (FilterBounds) -> Unit,
+) {
+    FilterSection(if (label == "Year") "Release year" else label, help) {
+        validation.error?.let {
+            Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
+        BoxWithConstraints {
+            val stackFields = maxWidth < 340.dp * LocalDensity.current.fontScale
+            val fieldWidth = if (stackFields) maxWidth else (maxWidth - 8.dp) / 2
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                OutlinedTextField(
+                    value = bounds.minimum,
+                    onValueChange = { onChange(bounds.copy(minimum = it)) },
+                    modifier = focus.minimum.attach(Modifier.width(fieldWidth)),
+                    label = { Text("Minimum ${label.lowercase()}") },
+                    singleLine = true,
+                    isError = validation.minimumInvalid,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                )
+                OutlinedTextField(
+                    value = bounds.maximum,
+                    onValueChange = { onChange(bounds.copy(maximum = it)) },
+                    modifier = focus.maximum.attach(Modifier.width(fieldWidth)),
+                    label = { Text("Maximum ${label.lowercase()}") },
+                    singleLine = true,
+                    isError = validation.maximumInvalid,
+                    keyboardOptions = KeyboardOptions(keyboardType = keyboardType),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TagFilters(
+    modifier: Modifier,
+    tags: List<Tag>,
+    query: String,
+    onQuery: (String) -> Unit,
+    scrollSearch: Boolean,
+    selectedIds: List<Int>,
+    unavailableTags: Boolean,
+    onClearUnavailable: () -> Unit,
+    onToggleTag: (Int) -> Unit,
+    mode: TagMatchMode,
+    onMode: (TagMatchMode) -> Unit,
+) {
+    // The same list keys have different offsets when search moves into the list.
+    val listState = key(scrollSearch) { rememberLazyListState() }
+    val groups = remember(tags, query) {
+        tags.filter { it.name.contains(query.trim(), ignoreCase = true) }.groupBy { it.type }
+    }
+    val selection = remember(selectedIds) { selectedIds.toSet() }
+    val search: @Composable () -> Unit = {
+        OutlinedTextField(
+            value = query,
+            onValueChange = {
+                onQuery(it)
+                listState.requestScrollToItem(0)
+            },
+            label = { Text("Search tags") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    val selectionCount: @Composable () -> Unit = {
+        Text(
+            "${selectedIds.size} ${if (selectedIds.size == 1) "tag" else "tags"} selected",
+            modifier = Modifier.padding(top = 6.dp, bottom = 4.dp),
+            style = MaterialTheme.typography.labelMedium,
+        )
+    }
+    Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp)) {
+        if (!scrollSearch) {
+            search()
+            selectionCount()
+        }
+        LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f)) {
+            if (scrollSearch) {
+                item("search") { search() }
+                item("selectionCount") { selectionCount() }
+            }
+            if (unavailableTags) item("unavailable") {
+                TextButton(onClick = onClearUnavailable) { Text("Clear unavailable tags") }
+            }
+            if (groups.isEmpty()) item("empty") {
+                Text(
+                    if (tags.isEmpty()) "No tags in this library yet." else "No tags match your search.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 8.dp),
+                )
+            }
+            item("mode") {
+                FilterSection(
+                    "Tag matching",
+                    "Match any or all within each category. Every category with a selection must match.",
+                ) {
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TagMatchMode.entries.forEach { option ->
+                            FilterChip(
+                                selected = mode == option,
+                                onClick = { onMode(option) },
+                                label = { Text("Match ${option.name.lowercase()}") },
+                            )
+                        }
+                    }
+                }
+            }
+            TagType.entries.forEach { type ->
+                val group = groups[type] ?: return@forEach
+                item(type.name) {
+                    val title = when (type) {
+                        TagType.GENRE -> "Genres"
+                        TagType.STUDIO -> "Studios"
+                        TagType.AUTHOR -> "Authors"
+                    }
+                    Text(
+                        title, style = MaterialTheme.typography.titleSmall,
+                        modifier = Modifier.padding(top = 8.dp).semantics { heading() },
                     )
                 }
+                items(group, key = { it.id }) { tag ->
+                    val checked = tag.id in selection
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .toggleable(checked, role = Role.Checkbox, onValueChange = { onToggleTag(tag.id) })
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Checkbox(checked = checked, onCheckedChange = null)
+                        Box(Modifier.size(10.dp).background(parseHexColor(tag.color), CircleShape))
+                        Text(tag.name)
+                    }
+                }
             }
         }
     }
 }
-
-@Composable
-private fun TagCheckboxRow(
-    allTags: List<org.anibeaver.anibeaver.core.datastructures.Tag>,
-    selectedTagIds: List<Int>,
-    onChange: (List<Int>) -> Unit,
-    forManga: Boolean = false
-) {
-    val genres = allTags.filter { it.type == TagType.GENRE }
-    val studios = allTags.filter { it.type == TagType.STUDIO }
-    val authors = allTags.filter { it.type == TagType.AUTHOR }
-
-    val scrollState = rememberScrollState()
-    Column(
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        modifier = Modifier.fillMaxSize().verticalScroll(scrollState)
-    ) {
-        TagCheckboxSection("Genres", genres, selectedTagIds, onChange)
-        HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-
-        if (forManga) {
-            TagCheckboxSection("Authors", authors, selectedTagIds, onChange)
-        } else {
-            TagCheckboxSection("Studios", studios, selectedTagIds, onChange)
-        }
-    }
-}
-
-val defaultFilterData: FilterData
-    get() = FilterData(
-        selectedStatus = FilterDefaults.defaultStatus(),
-        selectedSchedule = FilterDefaults.defaultSchedule(),
-        minYear = FilterDefaults.DEFAULT_MIN_YEAR,
-        maxYear = FilterDefaults.DEFAULT_MAX_YEAR,
-        minRating = FilterDefaults.DEFAULT_MIN_RATING,
-        maxRating = FilterDefaults.DEFAULT_MAX_RATING,
-        selectedTagIds = listOf() //instead of FilterDefaults.defaultTagIds() because they're supposed to be unchecked by default
-    )

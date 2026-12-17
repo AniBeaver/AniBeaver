@@ -1,6 +1,7 @@
 package org.anibeaver.anibeaver.core.datastructures
 
 import org.anibeaver.anibeaver.core.EntriesController
+import org.anibeaver.anibeaver.core.TagsController
 
 class Entry internal constructor(
     var entryData: EntryData = EntryData(), id: Int? = null
@@ -11,37 +12,9 @@ class Entry internal constructor(
         return EntriesController.getValidEntryId()
     }
 
-    fun matchesFilter(filterData: FilterData?): Boolean {
-        if (filterData == null) return true
-
-        if (filterData.selectedStatus.isNotEmpty() && !filterData.selectedStatus.contains(entryData.status)) return false
-
-        if (filterData.selectedSchedule.isNotEmpty() && !filterData.selectedSchedule.contains(entryData.releasingEvery)) return false
-
-        val minYear = filterData.minYear?.toIntOrNull() ?: -1
-        val maxYear = filterData.maxYear?.toIntOrNull() ?: Int.MAX_VALUE
-        val entryYear = entryData.releaseYear.toIntOrNull() ?: 0
-        if ((entryYear < minYear || entryYear > maxYear) && entryYear != 0) {
-            return false
-        } //FIXME: for now, 0 year means undefined, so true for all filters - but maybe add better constraints (UI/core)
-
-        val minRating = filterData.minRating ?: -Float.MAX_VALUE
-        val maxRating = filterData.maxRating ?: Float.MAX_VALUE
-        if (entryData.rating < minRating || entryData.rating > maxRating) return false
-
-        val selectedStudioTags = filterData.selectedTagIds.filter { Tag.getTypeById(it) == TagType.STUDIO }
-        val selectedAuthorTags = filterData.selectedTagIds.filter { Tag.getTypeById(it) == TagType.AUTHOR }
-        val selectedGenreTags = filterData.selectedTagIds.filter { Tag.getTypeById(it) == TagType.GENRE }
-
-        val studioMatch =
-            entryData.type == EntryType.Manga || selectedStudioTags.isEmpty() || selectedStudioTags.any { it in entryData.studioIds }
-        val authorMatch =
-            entryData.type == EntryType.Anime || selectedAuthorTags.isEmpty() || selectedAuthorTags.any { it in entryData.authorIds }
-        val genreMatch =
-            selectedGenreTags.isEmpty() || selectedGenreTags.any { it in entryData.genreIds || it in entryData.tagIds }
-
-        return !(!studioMatch || !authorMatch || !genreMatch)
-    }
+    fun matchesFilter(filterData: FilterData?): Boolean = filterData?.entryPredicate(
+        TagsController.tags.associate { it.id to it.type }, entryData.type,
+    )?.invoke(entryData) ?: true
 }
 
 data class EntryData internal constructor(
@@ -118,16 +91,6 @@ enum class ReleaseSchedule(val id: Int, val displayName: String) {
     }
 }
 
-
-data class FilterData(
-    val selectedStatus: List<Status>,
-    val selectedSchedule: List<ReleaseSchedule>,
-    val minYear: String?,
-    val maxYear: String?,
-    val minRating: Float?,
-    val maxRating: Float?,
-    val selectedTagIds: List<Int>
-)
 
 enum class SortingBy {
     Rating, Rewatches, Length, Year, Title;
