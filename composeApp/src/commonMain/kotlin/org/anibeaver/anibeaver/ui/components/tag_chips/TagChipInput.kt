@@ -4,6 +4,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -43,6 +45,7 @@ fun TagChipInput(
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
             itemVerticalAlignment = Alignment.CenterVertically,
         ) {
             Box(modifier = Modifier.widthIn(min = 144.dp).weight(1f)) {
@@ -56,6 +59,12 @@ fun TagChipInput(
                 var selected by remember(input) { mutableIntStateOf(0) }
                 val expanded = focused && !dismissed && suggestions.isNotEmpty()
                 val active = selected.coerceIn(0, (suggestions.size - 1).coerceAtLeast(0))
+                val bringFieldIntoView = remember { BringIntoViewRequester() }
+
+                // The caret can be visible in a short dialog while the field outline is clipped.
+                LaunchedEffect(focused) {
+                    if (focused) bringFieldIntoView.bringIntoView()
+                }
 
                 fun accept(index: Int) {
                     onTagsChange(tags + suggestions[index].id)
@@ -82,6 +91,7 @@ fun TagChipInput(
                     maxLines = 1,
                     modifier = fieldModifier
                         .fillMaxWidth()
+                        .bringIntoViewRequester(bringFieldIntoView)
                         .onGloballyPositioned { coordinates ->
                             textFieldWidth = coordinates.size.width
                             textFieldHeight = coordinates.size.height
@@ -143,7 +153,7 @@ fun TagChipInput(
                 }
             }
             if (onCreateTagClick != null) {
-                Button(
+                OutlinedButton(
                     onClick = { onCreateTagClick(input.trim()) },
                     contentPadding = PaddingValues(horizontal = 12.dp),
                 ) {
@@ -154,8 +164,8 @@ fun TagChipInput(
         if (tags.isNotEmpty()) {
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(4.dp),
-                verticalArrangement = Arrangement.Center,
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
             ) {
                 tags.mapNotNull { id -> TagsController.tags.find { it.id == id && it.type == tagType } }.forEach { tag ->
                     TagChip(

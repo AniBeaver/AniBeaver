@@ -20,7 +20,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
@@ -282,6 +284,7 @@ fun EditEntryPopup(
                 else -> "Add $media manually"
             })
         }, text = {
+            val progressPickerWidth = 144.dp * LocalDensity.current.fontScale.coerceAtLeast(1f)
             if (artworkPending) Text("Waiting for artwork…")
             if (saveConflict || saveFailed) {
                 Text(
@@ -303,44 +306,41 @@ fun EditEntryPopup(
                             singleLine = true,
                         )
                     }
-                    TagChipInput(
-                        tags = genreIds,
-                        onTagsChange = { genreIds = it },
-                        tagType = TagType.GENRE,
-                        input = personalTagInput,
-                        onInputChange = { personalTagInput = it },
-                        label = "Personal tags",
-                        modifier = Modifier.fillMaxWidth(),
-                        fieldModifier = Modifier.focusRequester(personalTagsRequester)
-                            .focusProperties { previous = titleRequester },
-                        onCreateTagClick = { openNewTag(TagType.GENRE, it) },
-                        createLabel = "Create tag",
-                        surfaceColor = null,
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EntryEditorHeading("Tags")
+                        TagChipInput(
+                            tags = genreIds,
+                            onTagsChange = { genreIds = it },
+                            tagType = TagType.GENRE,
+                            input = personalTagInput,
+                            onInputChange = { personalTagInput = it },
+                            label = "Personal tags",
+                            modifier = Modifier.fillMaxWidth(),
+                            fieldModifier = Modifier.focusRequester(personalTagsRequester)
+                                .focusProperties { previous = titleRequester },
+                            onCreateTagClick = { openNewTag(TagType.GENRE, it) },
+                            createLabel = "Create tag",
+                        )
+                        TagChipInput(
+                            tags = if (forManga) authorIds else studioIds,
+                            onTagsChange = {
+                                if (forManga) authorIds = it else studioIds = it
+                            },
+                            tagType = creditTagType,
+                            input = creditTagInput,
+                            onInputChange = { creditTagInput = it },
+                            label = if (forManga) "Author" else "Studio",
+                            modifier = Modifier.fillMaxWidth(),
+                            onCreateTagClick = { openNewTag(creditTagType, it) },
+                        )
+                    }
+                    EntryEditorHeading("Tracking")
                     FlowRow(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         itemVerticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            ImageInput(
-                                modifier = Modifier.size(width = 96.dp, height = 96.dp)
-                                    .semantics { contentDescription = "Choose cover artwork" },
-                                imagePath = coverArt.localPath,
-                                onImagePathChange = { newPath ->
-                                    coverArt = coverArt.copy(localPath = newPath)
-                                },
-                                onClick = { chooseLocalArtwork { coverArt = it } })
-                            ImageInput(
-                                modifier = Modifier.size(width = 96.dp, height = 32.dp).padding(top = 8.dp)
-                                    .semantics { contentDescription = "Choose banner artwork" },
-                                imagePath = bannerArt.localPath,
-                                onImagePathChange = { newPath ->
-                                    bannerArt = bannerArt.copy(localPath = newPath)
-                                },
-                                onClick = { chooseLocalArtwork { bannerArt = it } })
-                        }
                         Column(modifier = Modifier.widthIn(min = 144.dp).weight(1f)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
@@ -394,7 +394,7 @@ fun EditEntryPopup(
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         itemVerticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         IntPicker(
@@ -416,7 +416,7 @@ fun EditEntryPopup(
                             },
                             onDecrement = { episodesProgress = (episodesProgress - 1).coerceAtLeast(0) },
                             label = if (forManga) "Ch. Progress" else "Ep. Progress",
-                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
+                            modifier = Modifier.widthIn(min = progressPickerWidth).weight(1f)
                         )
                         IntPicker(
                             value = episodesTotal,
@@ -424,7 +424,7 @@ fun EditEntryPopup(
                             onIncrement = { episodesTotal += 1 },
                             onDecrement = { episodesTotal = (episodesTotal - 1).coerceAtLeast(0) },
                             label = if (forManga) "Chs. Total" else "Eps Total",
-                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
+                            modifier = Modifier.widthIn(min = progressPickerWidth).weight(1f)
                         )
                         IntPicker(
                             value = rewatches,
@@ -432,9 +432,8 @@ fun EditEntryPopup(
                             onIncrement = { rewatches += 1 },
                             onDecrement = { rewatches = (rewatches - 1).coerceAtLeast(0) },
                             label = if (forManga) "Rereads" else "Rewatches",
-                            modifier = Modifier.widthIn(min = 144.dp).weight(1f)
+                            modifier = Modifier.widthIn(min = progressPickerWidth).weight(1f)
                         )
-
                     }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
@@ -463,7 +462,6 @@ fun EditEntryPopup(
                             label = if (forManga) "Releasing every" else "Airing every",
                             modifier = Modifier.widthIn(min = 160.dp).weight(1f).focusRequester(releasingEveryRequester)
                         )
-
                         YearPicker(
                             value = releaseYear, onValueChange = { releaseYear = it }, onIncrement = {
                                 val year = releaseYear.toIntOrNull() ?: 0
@@ -473,26 +471,13 @@ fun EditEntryPopup(
                                 if (year > 0) releaseYear = (year - 1).toString()
                             }, modifier = Modifier.widthIn(min = 112.dp).weight(1f), label = "Year"
                         )
-
                     }
                     EntryReferences(
                         references, forManga,
                         metadataEnabled = !artworkPending && !saving,
                         onChooseMetadata = { showAutofillPopup = true },
                     ) { update -> references = update(references) }
-                    TagChipInput(
-                        tags = if (forManga) authorIds else studioIds,
-                        onTagsChange = {
-                            if (forManga) authorIds = it else studioIds = it
-                        },
-                        tagType = creditTagType,
-                        input = creditTagInput,
-                        onInputChange = { creditTagInput = it },
-                        label = if (forManga) "Author" else "Studio",
-                        modifier = Modifier.fillMaxWidth(),
-                        onCreateTagClick = { openNewTag(creditTagType, it) },
-                        surfaceColor = null,
-                    )
+
                     NewTagPopup(
                         show = showNewTagPopup,
                         onDismiss = { showNewTagPopup = false },
@@ -515,13 +500,50 @@ fun EditEntryPopup(
                         value = description,
                         onValueChange = { description = it },
                         label = { Text("Description") },
-                        modifier = Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 8.dp).height(120.dp),
+                        modifier = Modifier.fillMaxWidth().height(120.dp),
                         maxLines = 5
                     )
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        EntryEditorHeading("Artwork")
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Cover", style = MaterialTheme.typography.bodySmall)
+                                ImageInput(
+                                    modifier = Modifier.size(96.dp)
+                                        .semantics { contentDescription = "Choose cover artwork" },
+                                    imagePath = coverArt.localPath,
+                                    onImagePathChange = { newPath ->
+                                        coverArt = coverArt.copy(localPath = newPath)
+                                    },
+                                    onClick = { chooseLocalArtwork { coverArt = it } },
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Text("Banner", style = MaterialTheme.typography.bodySmall)
+                                ImageInput(
+                                    modifier = Modifier.size(width = 144.dp, height = 48.dp)
+                                        .semantics { contentDescription = "Choose banner artwork" },
+                                    imagePath = bannerArt.localPath,
+                                    onImagePathChange = { newPath ->
+                                        bannerArt = bannerArt.copy(localPath = newPath)
+                                    },
+                                    onClick = { chooseLocalArtwork { bannerArt = it } },
+                                )
+                            }
+                        }
+                    }
                 }
             }
         })
     }
+}
+
+@Composable
+private fun EntryEditorHeading(title: String) {
+    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.semantics { heading() })
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

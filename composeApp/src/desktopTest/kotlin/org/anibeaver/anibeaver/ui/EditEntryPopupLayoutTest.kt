@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.runBlocking
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -55,6 +56,7 @@ import org.anibeaver.anibeaver.ui.components.DialogPopupHost
 import org.anibeaver.anibeaver.ui.components.DialogState
 import org.anibeaver.anibeaver.ui.modals.EditEntryPopup
 import org.anibeaver.anibeaver.ui.theme.AniBeaverTheme
+import org.jetbrains.skia.EncodedImageFormat
 import org.jetbrains.skia.Surface
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
@@ -348,6 +350,82 @@ class EditEntryPopupLayoutTest {
             scrollTo("Create tag")
             assertLabelFits("Create tag")
             assertLabelFits("Save changes")
+        }
+    }
+
+    @Test
+    fun shortNarrowEditorOffersStudioAssignmentBeforeSeasons() = withEditorTags {
+        val personal = List(8) { TagsController.addTag("Personal collection ${it + 1}", "#bfcdb3", TagType.GENRE) }
+        val studio = TagsController.addTag("Studio North", "#b5d0e6", TagType.STUDIO)
+        val entry = EntryData(title = "The Long Evening", genreIds = personal, episodesProgress = 3, episodesTotal = 12,
+            references = listOf(Reference(note = "First season", alId = "", progress = 2, total = 6)))
+        withEditor(300, 220, fixture = entry, fontScale = 1.3f) {
+            capture("short-start")
+            val cancel = actionBounds("Cancel")
+            val save = actionBounds("Save changes")
+            assertTrue(cancel.right <= save.left)
+            assertEquals(cancel.top, save.top)
+            assertLabelFits("Tags")
+            focusField("Anime Name")
+            assertTrue(isFocused("Anime Name"))
+            press(Key.Tab)
+            assertTrue(isFocused("Personal tags"), "Tab from the title must reach personal tags")
+            awaitFullField("Personal tags")
+            assertLabelFits("Personal tags")
+            capture("short-personal-focus")
+            scrollTo("Studio", before = "Seasons")
+            focusField("Studio")
+            awaitFullField("Studio")
+            capture("short-studio-focus")
+            type("North")
+            pressEnter()
+            assertEquals("", fieldText("Studio"))
+            scrollTo("Studio North")
+            capture("short-studio-assigned")
+            assertEquals(cancel, actionBounds("Cancel"))
+            assertEquals(save, actionBounds("Save changes"))
+            activate("Save changes")
+            assertEquals(entry.copy(studioIds = listOf(studio)), saved)
+        }
+    }
+
+    @Test
+    fun wideEditorAlignsPopulatedTagInputsWithTheFormGutter() = withEditorTags {
+        val personal = List(9) { TagsController.addTag("Personal collection ${it + 1}", "#bfcdb3", TagType.GENRE) }
+        val author = TagsController.addTag("E. Example", "#b5d0e6", TagType.AUTHOR)
+        val entry = EntryData(title = "The Long Evening", type = EntryType.Manga, genreIds = personal, authorIds = listOf(author),
+            episodesProgress = 3, episodesTotal = 12, references = listOf(Reference(note = "First volume", alId = "")))
+        withEditor(900, 840, forManga = true, fixture = entry, fontScale = 1.3f) {
+            capture("wide-start")
+            val title = editableBounds("Manga name")
+            val tagField = editableBounds("Personal tags")
+            assertEquals(title.left, tagField.left, "Tag entry should align with the title, not sit in its own inset box")
+            val section = assertLabelFits("Tags")
+            assertTrue(title.bottom <= section.top && section.bottom <= tagField.top)
+            assertEquals(title.left, editableBounds("Author").left)
+            val firstChip = assertLabelFits("Personal collection 1")
+            val lastChip = assertLabelFits("Personal collection 9")
+            assertTrue(firstChip.top >= tagField.bottom && lastChip.top > firstChip.top, "Applied tags should wrap under the input")
+            assertTrue(editableBounds("Author").bottom < assertLabelFits("Tracking").top)
+            assertLabelFits("Create author")
+            scrollTo("Ch. Progress")
+            assertLabelFits("Ch. Progress")
+            scrollTo("Author", direction = -1f)
+            focusField("Author")
+            type("New author")
+            pressEnter()
+            assertEquals("New author", fieldText("Tag Name"))
+            click("Dismiss/Close")
+            assertEquals("New author", fieldText("Author"))
+            assertEquals(personal.size + 1, TagsController.tags.size)
+            focusField("Author")
+            pressEnter()
+            click("Confirm/Create/Apply")
+            assertEquals("", fieldText("Author"))
+            val created = TagsController.tags.single { it.name == "New author" }
+            assertEquals(TagType.AUTHOR, created.type)
+            activate("Save changes")
+            assertEquals(entry.copy(authorIds = listOf(author, created.id)), saved)
         }
     }
 
@@ -1049,8 +1127,12 @@ class EditEntryPopupLayoutTest {
             return node.boundsInRoot
         }
 
-        fun scrollTo(label: String, direction: Float = 1f, description: Boolean = false, editableText: String? = null) {
+        fun scrollTo(
+            label: String, direction: Float = 1f, description: Boolean = false,
+            editableText: String? = null, before: String? = null,
+        ) {
             repeat(100) {
+                if (before != null) assertFalse(hasVisibleText(before), "$label must be reachable before $before")
                 if (nodes(merged = editableText != null).any { (if (description) label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
                     else it.hasText(label)) && (editableText == null || it.config.getOrNull(SemanticsProperties.EditableText)?.text == editableText) &&
                     it.boundsInRoot.height >= 12f && it.visible() }) return
@@ -1062,6 +1144,40 @@ class EditEntryPopupLayoutTest {
             val offsets = nodes().mapNotNull { it.config.getOrNull(SemanticsProperties.VerticalScrollAxisRange) }
                 .map { "${it.value()}/${it.maxValue()}" }
             fail("Scrolling did not reveal $label at ${width}×$height dp: bounds=$bounds, scroll=$offsets")
+        }
+
+        fun actionBounds(label: String): Rect {
+            val bounds = nodes(merged = true).first {
+                it.hasText(label) && it.config.contains(SemanticsActions.OnClick) && it.visible()
+            }.boundsInRoot
+            assertTrue(bounds.height >= 40f && bounds.width >= 48f, "$label is clipped: $bounds")
+            return bounds
+        }
+
+        private fun editable(label: String): SemanticsNode = assertNotNull(nodes(merged = true).firstOrNull {
+            it.hasText(label) && it.config.contains(SemanticsActions.SetText) && it.visible()
+        }, "$label is not a visible field")
+
+        fun editableBounds(label: String): Rect = editable(label).boundsInRoot
+
+        fun awaitFullField(label: String) {
+            repeat(8) {
+                val field = editable(label)
+                if (field.boundsInRoot.height == field.size.height.toFloat()) return
+                render()
+            }
+            val field = editable(label)
+            assertEquals(field.size.height.toFloat(), field.boundsInRoot.height, "$label is vertically clipped")
+        }
+
+        fun capture(name: String) {
+            val directory = System.getenv("ANIBEAVER_EDITOR_SCREENSHOTS")?.let { java.io.File(it) } ?: return
+            directory.mkdirs()
+            surface.makeImageSnapshot().use { image ->
+                assertNotNull(image.encodeToData(EncodedImageFormat.PNG)).use { data ->
+                    directory.resolve("$name.png").writeBytes(data.bytes)
+                }
+            }
         }
 
         fun activate(label: String) {
@@ -1160,6 +1276,7 @@ class EditEntryPopupLayoutTest {
         }
 
         fun chooseCover() {
+            scrollTo("Choose cover artwork", description = true)
             val button = nodes(merged = true).first {
                 it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty().contains("Choose cover artwork") && it.visible()
             }
