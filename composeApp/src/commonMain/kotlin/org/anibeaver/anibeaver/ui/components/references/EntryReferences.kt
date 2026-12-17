@@ -10,7 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import org.anibeaver.anibeaver.core.AutofillController.idIsValid
 import org.anibeaver.anibeaver.core.datastructures.Reference
-import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchOverlay
+import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchCatalogOverlay
 import org.anibeaver.anibeaver.ui.components.basic.DarkTooltipBox
 import org.anibeaver.anibeaver.ui.components.showAlert
 
@@ -36,19 +36,24 @@ internal fun EntryReferences(
     val hasInvalidLink = references.any { it.alId.isNotBlank() && !idIsValid(it.alId) }
 
     linkTarget?.let { target ->
-        SearchOverlay(
+        SearchCatalogOverlay(
             type = if (forManga) "MANGA" else "ANIME",
             onDismiss = { linkTarget = null },
-            onSelect = { id, title ->
+            onSelect = { (id, title, episodeCount) ->
                 linkTarget = null
                 val targetKey = (target as? LinkTarget.Existing)?.key
-                val mediaId = id.toIntOrNull()?.takeIf { it > 0 } ?: return@SearchOverlay
+                val mediaId = id.toIntOrNull()?.takeIf { it > 0 } ?: return@SearchCatalogOverlay
                 if (references.any { it.editorKey != targetKey && it.alId.toIntOrNull() == mediaId }) {
                     showAlert("This AniList title is already linked to the entry.")
                 } else {
                     onChange { current ->
                         when (target) {
-                            LinkTarget.New -> current + Reference(note = if (forManga) defaultNote else title, alId = id, name = title)
+                            LinkTarget.New -> current + Reference(
+                                note = if (forManga) defaultNote else title,
+                                alId = id,
+                                name = title,
+                                total = episodeCount,
+                            )
                             is LinkTarget.Existing -> current.map { ref ->
                                 if (ref.editorKey == target.key) ref.copy(alId = id, name = title, linkRevision = ref.linkRevision + 1) else ref
                             }

@@ -442,8 +442,9 @@ class EditEntryPopupLayoutTest {
     @Test
     fun cancelLinkPickerThenAddLinkedSeasonAndReorderWithoutLosingManualTracking() = runBlocking {
         withAniListFixture { provider ->
+            provider.searchEpisodeCount.set(12)
             val original = Reference(note = "Manual", alId = "", progress = 3)
-            withEditor(600, 600, fixture = EntryData(title = "My draft", references = listOf(original)), api = provider.api) {
+            withEditor(600, 600, fixture = EntryData(title = "My draft", episodesTotal = 30, references = listOf(original)), api = provider.api) {
                 scrollTo("Seasons")
                 activateDescription("Add season")
                 click("From AniList…")
@@ -461,6 +462,7 @@ class EditEntryPopupLayoutTest {
                 pressEnter()
                 scrollTo("AniList: Fixture Season · default artwork source")
                 activateDescription("Move Up")
+                scrollTo("Total", direction = -1f, editableText = "12")
                 scrollTo("Seasons", direction = -1f)
                 activateDescription("Add season")
                 activate("Manual season")
@@ -469,8 +471,55 @@ class EditEntryPopupLayoutTest {
                 activate("Save changes")
                 val references = assertNotNull(saved).references
                 assertEquals(listOf("42", ""), references.map { it.alId })
+                assertEquals(12, references.first().total, "The selected season should start with its known AniList count")
+                assertNull(references.first().progress, "Catalog data cannot imply personal progress")
                 assertEquals(original, references.last())
-                assertEquals(1, provider.requests.get(), "Linking should not fetch metadata until explicitly requested")
+                assertEquals(30, saved?.episodesTotal, "Season metadata must not replace the entry total")
+                assertTrue(provider.requestedSearchEpisodes.get(), "Ask the real catalog endpoint for the episode count")
+                assertEquals(1, provider.requests.get(), "Reuse the search result instead of making a second request")
+            }
+        }
+    }
+
+    @Test
+    fun linkingAnExistingSeasonDoesNotReplaceItsEditedCounts() = runBlocking {
+        withAniListFixture { provider ->
+            provider.searchEpisodeCount.set(12)
+            val manual = Reference(note = "My cut", alId = "", progress = 2, total = 8)
+            withEditor(600, 600, fixture = EntryData(title = "My draft", references = listOf(manual)), api = provider.api) {
+                scrollTo("Link to AniList", description = true)
+                activateDescription("Link to AniList")
+                awaitText("Search AniList for anime")
+                setSearchText("Fixture")
+                awaitText("Fixture Season")
+                pressEnter()
+                awaitText("AniList metadata")
+                activate("Save changes")
+                val part = assertNotNull(saved).references.single()
+                assertEquals(manual.copy(alId = "42", name = "Fixture Season", linkRevision = manual.linkRevision + 1), part)
+                assertEquals(1, provider.requests.get())
+            }
+        }
+    }
+
+    @Test
+    fun unavailableEpisodeCountLeavesNewSeasonTotalUnknown() = runBlocking {
+        for (count in listOf(null, 0, -1)) withAniListFixture { provider ->
+            provider.searchEpisodeCount.set(count)
+            withEditor(600, 600, fixture = EntryData(title = "My draft"), api = provider.api) {
+                scrollTo("Seasons")
+                activateDescription("Add season")
+                click("From AniList…")
+                awaitText("Search AniList for anime")
+                setSearchText("Fixture")
+                awaitText("Fixture Season")
+                pressEnter()
+                awaitText("AniList metadata")
+                activate("Save changes")
+                val part = assertNotNull(saved).references.single()
+                assertEquals("42", part.alId)
+                assertNull(part.total, "Catalog count $count does not specify a total")
+                assertEquals(1, provider.requests.get())
             }
         }
     }
@@ -857,6 +906,8 @@ class EditEntryPopupLayoutTest {
         val failMetadata = AtomicBoolean(true)
         val mediaById = AtomicReference<Map<Int, String>>(emptyMap())
         val requests = AtomicInteger()
+        val searchEpisodeCount = AtomicReference<Int?>(null)
+        val requestedSearchEpisodes = AtomicBoolean(false)
         private val unexpectedRequest = AtomicReference<String?>(null)
         private val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
         val api = ApiHandler(DesktopApiAuthorizationHandler(), "http://127.0.0.1:${server.address.port}/")
@@ -876,7 +927,12 @@ class EditEntryPopupLayoutTest {
                         return@createContext
                     }
                     val body = when {
-                        variables.containsKey("search") -> """{"data":{"Page":{"media":[{"id":42,"title":{"english":"Fixture Season","native":null}}]}}}"""
+                        variables.containsKey("search") -> {
+                            val requestedEpisodes = query.lineSequence().any { it.trim() == "episodes" }
+                            requestedSearchEpisodes.set(requestedEpisodes)
+                            val episodeField = if (requestedEpisodes) ",\"episodes\":${searchEpisodeCount.get()}" else ""
+                            """{"data":{"Page":{"media":[{"id":42,"title":{"english":"Fixture Season","native":null}$episodeField}]}}}"""
+                        }
                         failMetadata.get() -> """{"errors":[{"message":"fixture offline"}]}"""
                         else -> {
                             val id = variables.getValue("id").jsonPrimitive.content.toInt()
@@ -993,10 +1049,11 @@ class EditEntryPopupLayoutTest {
             return node.boundsInRoot
         }
 
-        fun scrollTo(label: String, direction: Float = 1f, description: Boolean = false) {
+        fun scrollTo(label: String, direction: Float = 1f, description: Boolean = false, editableText: String? = null) {
             repeat(100) {
-                if (nodes().any { (if (description) label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
-                    else it.hasText(label)) && it.boundsInRoot.height >= 12f && it.visible() }) return
+                if (nodes(merged = editableText != null).any { (if (description) label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty()
+                    else it.hasText(label)) && (editableText == null || it.config.getOrNull(SemanticsProperties.EditableText)?.text == editableText) &&
+                    it.boundsInRoot.height >= 12f && it.visible() }) return
                 val scroll = nodes().first { it.config.contains(SemanticsActions.ScrollBy) }
                 assertTrue(scroll.config[SemanticsActions.ScrollBy].action!!.invoke(0f, direction * 28f))
                 render()

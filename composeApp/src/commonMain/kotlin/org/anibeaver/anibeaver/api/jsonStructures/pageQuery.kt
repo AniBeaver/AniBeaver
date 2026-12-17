@@ -21,7 +21,8 @@ data class Page(
 @Serializable
 data class PageMedia(
     val id: Int,
-    val title: PageTitle
+    val title: PageTitle,
+    val episodes: Int? = null,
 )
 
 @Serializable

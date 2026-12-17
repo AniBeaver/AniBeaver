@@ -94,15 +94,26 @@ fun SearchOverlay(
     type: String,
     onDismiss: () -> Unit,
     onSelect: (String, String) -> Unit
+) = SearchCatalogOverlay(type, onDismiss) { result -> onSelect(result.id, result.title) }
+
+@Composable
+internal fun SearchCatalogOverlay(
+    type: String,
+    onDismiss: () -> Unit,
+    onSelect: (SearchSuggestion) -> Unit,
 ) {
     val apiHandler: ApiHandler = GlobalContext.get().get()
-    SearchOverlay(type, onDismiss, onSelect) { query ->
+    CatalogSearchDialog(type, onDismiss, onSelect) { query ->
         var suggestions = emptyList<SearchSuggestion>()
         apiHandler.makeRequest(
             variables = mapOf("page" to "1", "perPage" to "10", "search" to query, "type" to type),
             valueSetter = ValueSetter { page: PageQuery ->
                 suggestions = page.data.page.media.map { media ->
-                    SearchSuggestion(media.id.toString(), media.title.english ?: media.title.native ?: "Unknown")
+                    SearchSuggestion(
+                        media.id.toString(),
+                        media.title.english ?: media.title.native ?: "Unknown",
+                        episodeCount = media.episodes?.takeIf { type == "ANIME" && it > 0 },
+                    )
                 }
             },
             requestType = RequestType.PAGE
@@ -119,10 +130,10 @@ private sealed interface SearchStatus {
 }
 
 @Composable
-internal fun SearchOverlay(
+private fun CatalogSearchDialog(
     type: String,
     onDismiss: () -> Unit,
-    onSelect: (String, String) -> Unit,
+    onSelect: (SearchSuggestion) -> Unit,
     search: suspend (String) -> List<SearchSuggestion>
 ) {
     var searchText by remember { mutableStateOf("") }
@@ -193,7 +204,7 @@ internal fun SearchOverlay(
                                     true
                                 }
                                 Key.Enter, Key.NumPadEnter -> {
-                                    suggestions.getOrNull(highlighted)?.let { onSelect(it.id, it.title) }
+                                    suggestions.getOrNull(highlighted)?.let(onSelect)
                                     true
                                 }
                                 else -> false
@@ -227,7 +238,7 @@ internal fun SearchOverlay(
                             ) {
                                 itemsIndexed(suggestions, key = { _, suggestion -> suggestion.id }) { index, suggestion ->
                                     Card(
-                                        onClick = { onSelect(suggestion.id, suggestion.title) },
+                                        onClick = { onSelect(suggestion) },
                                         modifier = Modifier.fillMaxWidth(),
                                         colors = CardDefaults.cardColors(containerColor = if (index == highlighted) {
                                             MaterialTheme.colorScheme.secondaryContainer
@@ -248,4 +259,4 @@ internal fun SearchOverlay(
     }
 }
 
-data class SearchSuggestion(val id: String, val title: String)
+internal data class SearchSuggestion(val id: String, val title: String, val episodeCount: Int? = null)
