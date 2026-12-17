@@ -167,10 +167,7 @@ class AnimeViewModel(
             }
         },
     ) {
-        editLibrary(onUnavailable = {
-            onComplete(EditorSaveResult.Failed)
-            showAlert(LIBRARY_REFRESH_REQUIRED)
-        }) {
+        editLibrary(onUnavailable = { onComplete(EditorSaveResult.Failed) }) {
             val allTagIds = (entryData.tagIds + entryData.studioIds + entryData.authorIds + entryData.genreIds).distinct()
             val currentData = allTagIds.fold(entryData) { draft, id ->
                 draft.withTagMembership(id, TagsController.tags.firstOrNull { it.id == id }?.type)

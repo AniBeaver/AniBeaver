@@ -1,0 +1,3 @@
+# Preserve the original release writer's UTF-8 bytes on every checkout.
+beta-library.json -text
+beta2-library.json -text

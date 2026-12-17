@@ -21,9 +21,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -50,6 +52,8 @@ fun FilterPopup(
     show: Boolean,
     onDismiss: () -> Unit,
     onConfirm: (FilterData) -> Unit,
+    previewEntries: List<EntryData>,
+    hasTitleSearch: Boolean,
     initialFilter: FilterData? = null,
     forManga: Boolean = false,
 ) {
@@ -69,6 +73,7 @@ fun FilterPopup(
     }
     var tagsTab by remember { mutableStateOf(false) }
     var tagQuery by remember { mutableStateOf("") }
+    var selectedTagsOnly by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val generalScroll = rememberScrollState()
     val general = remember(scope, generalScroll) { GeneralFilterNavigation(scope, generalScroll) }
@@ -77,7 +82,17 @@ fun FilterPopup(
     val invalidBounds = yearsResult.error != null || ratingsResult.error != null
     val selectedTagIds = filter.applicableTagIds(tagTypes, entryType)
     val unavailableTags = filter.hasUnavailableTags(tagTypes, entryType)
-    val valid = !invalidBounds && !unavailableTags
+    val draft = if (invalidBounds || unavailableTags) null else filter.copy(
+        minYear = yearsResult.minimum?.toString(), maxYear = yearsResult.maximum?.toString(),
+        minRating = ratingsResult.minimum, maxRating = ratingsResult.maximum,
+        selectedTagIds = selectedTagIds,
+    )
+    val previewCount = remember(draft, tagTypes, entryType, previewEntries) {
+        draft?.let { previewEntries.count(it.entryPredicate(tagTypes, entryType)) }
+    }
+    val preview: @Composable () -> Unit = {
+        FilterResultPreview(previewCount, previewEntries.size, hasTitleSearch)
+    }
 
     val dismiss = {
         general.cancel()
@@ -91,7 +106,11 @@ fun FilterPopup(
             shape = MaterialTheme.shapes.extraLarge,
         ) {
             BoxWithConstraints(Modifier.fillMaxSize()) {
-                val compact = maxHeight < 320.dp * LocalDensity.current.fontScale
+                val fontScale = LocalDensity.current.fontScale
+                // Narrow footers can wrap. Budget another action row before pinning the
+                // title, preview and search outside the scrollable tab body.
+                val minimumHeightWithFixedControls = if (maxWidth < 360.dp * fontScale) 360.dp else 320.dp
+                val compact = maxHeight < minimumHeightWithFixedControls * fontScale
                 val buttonPadding = if (compact) PaddingValues(horizontal = 12.dp) else ButtonDefaults.ContentPadding
                 Column(Modifier.fillMaxSize()) {
                     if (!compact) Text(
@@ -127,15 +146,19 @@ fun FilterPopup(
                             query = tagQuery,
                             onQuery = { tagQuery = it },
                             scrollSearch = compact,
+                            selectedOnly = selectedTagsOnly,
+                            onSelectedOnly = { selectedTagsOnly = it },
                             selectedIds = selectedTagIds,
                             unavailableTags = unavailableTags,
                             onClearUnavailable = { filter = filter.copy(selectedTagIds = selectedTagIds) },
+                            onClearSelection = { filter = filter.copy(selectedTagIds = emptyList()) },
                             onToggleTag = { id ->
                                 val ids = filter.selectedTagIds
                                 filter = filter.copy(selectedTagIds = if (id in ids) ids - id else ids + id)
                             },
                             mode = filter.tagMatchMode,
                             onMode = { filter = filter.copy(tagMatchMode = it) },
+                            inlinePreview = if (compact) preview else null,
                         )
                     } else {
                         val ratingFocus = remember { BoundsFocus() }
@@ -153,6 +176,7 @@ fun FilterPopup(
                                     general.correct(yearFocus.invalidField(yearsResult))
                                 }) { Text("Fix year") }
                             }
+                            if (compact) preview()
                             MultiChoiceFilters("Status", Status.entries, filter.selectedStatus) { filter = filter.copy(selectedStatus = it) }
                             BoundsFields(
                                 "Rating", ratings, ratingsResult, ratingFocus, KeyboardType.Decimal,
@@ -179,6 +203,7 @@ fun FilterPopup(
                         }
                     }
                     HorizontalDivider()
+                    if (!compact) Box(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) { preview() }
                     FlowRow(
                         Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
@@ -189,21 +214,16 @@ fun FilterPopup(
                             ratings = FilterBounds()
                             years = FilterBounds()
                             tagQuery = ""
+                            selectedTagsOnly = false
                         }) { Text("Reset") }
                         OutlinedButton(onClick = dismiss, contentPadding = buttonPadding) { Text("Cancel") }
                         Button(
-                            enabled = valid,
+                            enabled = draft != null,
                             contentPadding = buttonPadding,
                             onClick = {
-                                if (valid) {
+                                if (draft != null) {
                                     general.cancel()
-                                    onConfirm(
-                                        filter.copy(
-                                            minYear = yearsResult.minimum?.toString(), maxYear = yearsResult.maximum?.toString(),
-                                            minRating = ratingsResult.minimum, maxRating = ratingsResult.maximum,
-                                            selectedTagIds = selectedTagIds,
-                                        ),
-                                    )
+                                    onConfirm(draft)
                                 }
                             },
                         ) { Text("Apply filters") }
@@ -211,6 +231,26 @@ fun FilterPopup(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun FilterResultPreview(matches: Int?, titles: Int, hasTitleSearch: Boolean) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().semantics { liveRegion = LiveRegionMode.Polite },
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+        contentColor = if (matches == null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+    ) {
+        Text(
+            when {
+                matches == null -> "Fix invalid filters to see matches"
+                hasTitleSearch -> "$matches of $titles search results match"
+                else -> "$matches of $titles titles match"
+            },
+            style = MaterialTheme.typography.labelLarge,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+        )
     }
 }
 
@@ -404,19 +444,24 @@ private fun TagFilters(
     query: String,
     onQuery: (String) -> Unit,
     scrollSearch: Boolean,
+    selectedOnly: Boolean,
+    onSelectedOnly: (Boolean) -> Unit,
     selectedIds: List<Int>,
     unavailableTags: Boolean,
     onClearUnavailable: () -> Unit,
+    onClearSelection: () -> Unit,
     onToggleTag: (Int) -> Unit,
     mode: TagMatchMode,
     onMode: (TagMatchMode) -> Unit,
+    inlinePreview: (@Composable () -> Unit)?,
 ) {
     // The same list keys have different offsets when search moves into the list.
     val listState = key(scrollSearch) { rememberLazyListState() }
-    val groups = remember(tags, query) {
-        tags.filter { it.name.contains(query.trim(), ignoreCase = true) }.groupBy { it.type }
-    }
     val selection = remember(selectedIds) { selectedIds.toSet() }
+    val groups = remember(tags, query, selectedOnly, selection) {
+        tags.filter { if (selectedOnly) it.id in selection else it.name.contains(query.trim(), ignoreCase = true) }
+            .groupBy { it.type }
+    }
     val search: @Composable () -> Unit = {
         OutlinedTextField(
             value = query,
@@ -438,20 +483,40 @@ private fun TagFilters(
     }
     Column(modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(top = 8.dp)) {
         if (!scrollSearch) {
-            search()
+            if (!selectedOnly) search()
             selectionCount()
         }
         LazyColumn(state = listState, modifier = Modifier.fillMaxWidth().weight(1f)) {
             if (scrollSearch) {
-                item("search") { search() }
+                if (!selectedOnly) item("search") { search() }
                 item("selectionCount") { selectionCount() }
             }
+            item("selectionActions") {
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(
+                        selected = selectedOnly,
+                        onClick = {
+                            onSelectedOnly(!selectedOnly)
+                            listState.requestScrollToItem(0)
+                        },
+                        label = { Text("Show selected tags") },
+                    )
+                    if (selectedOnly && selectedIds.isNotEmpty()) TextButton(onClick = onClearSelection) {
+                        Text("Clear selected tags")
+                    }
+                }
+            }
+            if (inlinePreview != null) item("preview") { inlinePreview() }
             if (unavailableTags) item("unavailable") {
                 TextButton(onClick = onClearUnavailable) { Text("Clear unavailable tags") }
             }
             if (groups.isEmpty()) item("empty") {
                 Text(
-                    if (tags.isEmpty()) "No tags in this library yet." else "No tags match your search.",
+                    when {
+                        selectedOnly -> "No tags selected."
+                        tags.isEmpty() -> "No tags in this library yet."
+                        else -> "No tags match your search."
+                    },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(vertical = 8.dp),
                 )

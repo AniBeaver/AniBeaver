@@ -16,6 +16,8 @@ import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.swing.Swing
 import org.anibeaver.anibeaver.core.LinkedCatalogMedia
 import org.anibeaver.anibeaver.core.ParsedAutofillData
 import org.anibeaver.anibeaver.core.datastructures.AutofillResultSelection
@@ -118,18 +120,24 @@ class AutofillPopupLayoutTest {
         finishLookup(0, "Original")
         scrollTo("Refresh AniList")
         activate("Refresh AniList")
+        assertEquals(2, pulls, "The refresh must be in flight before dismissal")
         assertTrue(isDisabled("Apply selected fields"))
         activate("Back to entry")
+        assertNull(applied)
         reopen()
         assertEquals(3, pulls, "A canceled refresh must not restore the previous data as current")
+        assertTrue(hasText("Loading AniList metadata…"))
+        assertFalse(isEnabled("Apply selected fields"), "Apply cannot use the previous preview while the new lookup runs")
         finishLookup(1, "Late canceled response")
         assertTrue(hasText("Loading AniList metadata…"))
         assertFalse(hasText("Late canceled response"))
-        finishLookup(2, "Current response")
+        assertFalse(isEnabled("Apply selected fields"))
+        finishLookup(2, emptyParsedAutofillData.copy(name_en = "Current response", eps_total = 24))
         activate("Apply selected fields")
         activate("Yes")
-        assertEquals(12, assertNotNull(applied).episodes)
+        assertEquals(24, assertNotNull(applied).episodes)
         assertNull(applied?.name, "The old title is no longer available and must be opted in again")
+        assertEquals(3, pulls)
     }
 
     @Test
@@ -162,7 +170,11 @@ class AutofillPopupLayoutTest {
         assertEquals(2, pulls, "A new part is a new review source even if the catalog ID is the same")
     }
 
-    private fun withPopup(fontScale: Float = 1f, linked: Boolean = false, deferLookup: Boolean = false, test: Popup.() -> Unit) {
+    // Compose publishes global snapshot changes on the EDT. Render and send input there
+    // too, so the test cannot reopen before the dismiss invalidation is delivered.
+    private fun withPopup(
+        fontScale: Float = 1f, linked: Boolean = false, deferLookup: Boolean = false, test: Popup.() -> Unit,
+    ) = runBlocking(Dispatchers.Swing) {
         try {
             Popup(fontScale, linked, deferLookup).use(test)
         } finally {
@@ -227,6 +239,8 @@ class AutofillPopupLayoutTest {
         }
 
         fun reopen() {
+            assertFalse(isOpen, "Dismiss must reach the host before reopening")
+            assertFalse(hasText("Back to entry"), "The closed popup must leave composition before reopening")
             isOpen = true
             render()
         }
@@ -261,6 +275,10 @@ class AutofillPopupLayoutTest {
 
         fun isDisabled(label: String) = nodes(merged = true).any {
             it.hasText(label) && it.config.contains(SemanticsProperties.Disabled)
+        }
+
+        fun isEnabled(label: String) = nodes(merged = true).any {
+            it.hasText(label) && it.config.contains(SemanticsActions.OnClick) && !it.config.contains(SemanticsProperties.Disabled)
         }
 
         fun hasVisibleText(label: String) = nodes().any { node ->

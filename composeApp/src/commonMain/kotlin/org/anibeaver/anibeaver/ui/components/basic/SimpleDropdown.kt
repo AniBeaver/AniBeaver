@@ -12,22 +12,25 @@ fun <T> SimpleDropdown(
     onOptionSelected: (T) -> Unit,
     modifier: Modifier = Modifier,
     label: String = "Select",
-    highlightIfEmpty: Boolean = false
+    highlightIfEmpty: Boolean = false,
+    enabled: Boolean = true,
+    canEdit: () -> Boolean = { enabled },
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember(enabled) { mutableStateOf(false) }
 
     val shouldHighlight = highlightIfEmpty
 
     ExposedDropdownMenuBox(
-        expanded = expanded, onExpandedChange = { expanded = !expanded }, modifier = modifier
+        expanded = expanded, onExpandedChange = { if (canEdit()) expanded = !expanded }, modifier = modifier
     ) {
         OutlinedTextField(
             value = selectedOption?.toString() ?: "",
             onValueChange = {},
             readOnly = true,
+            enabled = enabled,
             label = { Text(label) },
             trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = expanded) },
-            modifier = Modifier.menuAnchor(),
+            modifier = Modifier.menuAnchor(MenuAnchorType.PrimaryNotEditable, enabled = enabled),
             colors = if (shouldHighlight) {
                 OutlinedTextFieldDefaults.colors(
                     unfocusedBorderColor = MaterialTheme.colorScheme.primary,
@@ -43,7 +46,7 @@ fun <T> SimpleDropdown(
             expanded = expanded, onDismissRequest = { expanded = false }) {
             options.forEach { option ->
                 DropdownMenuItem(text = { Text(option.toString()) }, onClick = {
-                    onOptionSelected(option)
+                    if (canEdit()) onOptionSelected(option)
                     expanded = false
                 })
             }

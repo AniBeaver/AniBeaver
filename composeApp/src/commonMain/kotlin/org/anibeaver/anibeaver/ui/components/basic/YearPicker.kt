@@ -11,7 +11,9 @@ fun YearPicker(
     onIncrement: () -> Unit,
     onDecrement: () -> Unit,
     modifier: Modifier = Modifier,
-    label: String = "Year"
+    label: String = "Year",
+    enabled: Boolean = true,
+    canEdit: () -> Boolean = { enabled },
 ) {
     SpinBox(
         value = value,
@@ -23,6 +25,8 @@ fun YearPicker(
         modifier = modifier,
         filter = { input -> input.filter { it.isDigit() } },
         maxLength = 4,
-        label = label
+        label = label,
+        enabled = enabled,
+        canEdit = canEdit,
     )
 }

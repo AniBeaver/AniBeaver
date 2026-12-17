@@ -21,7 +21,8 @@ fun TagChip(
     label: String,
     color: Color = MaterialTheme.colorScheme.primary,
     onDelete: (() -> Unit)? = null,
-    fontSize: TextUnit = 14.sp
+    fontSize: TextUnit = 14.sp,
+    enabled: Boolean = true,
 ) {
     Surface(
         shape = MaterialTheme.shapes.small,
@@ -45,7 +46,7 @@ fun TagChip(
                     color = MaterialTheme.colorScheme.onPrimary,
                     fontSize = fontSize,
                     modifier = Modifier
-                        .clickable { onDelete() }
+                        .clickable(enabled = enabled) { onDelete() }
                         .padding(start = 1.dp)
                 )
             }

@@ -32,6 +32,7 @@ internal fun AutofillPopup(
     preselectFields: Boolean = false,
     preferredTitle: String? = null,
     entryProgress: Int = 0,
+    canEdit: () -> Boolean = { true },
 ) {
     val ids = references.map { it.alId }.filter(AutofillController::idIsValid).distinct()
     val priority = references.firstOrNull { it.isPriority && it.alId in ids }?.alId
@@ -60,8 +61,13 @@ internal fun AutofillPopup(
     val latestMarker by rememberUpdatedState(sourceMarker)
     val latestReferences by rememberUpdatedState(references)
     val visible by rememberUpdatedState(show)
+    val latestCanEdit by rememberUpdatedState(canEdit)
     var active by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { active = false } }
+    fun canChangePreview() = active && visible && sourceMarker === latestMarker && latestCanEdit()
+    fun <T> select(change: (T) -> Unit): (T) -> Unit = { value ->
+        if (canChangePreview()) change(value)
+    }
     var pullSerial by remember { mutableIntStateOf(0) }
     var isPulling by remember(sourceMarker) { mutableStateOf(false) }
     var pullFailed by remember(sourceMarker) { mutableStateOf(false) }
@@ -76,6 +82,7 @@ internal fun AutofillPopup(
     val partOptions = preview?.partOptions(references, uniqueLinks).orEmpty()
 
     fun close() {
+        if (!canChangePreview()) return
         ++pullSerial
         if (isPulling || pullFailed) previewMarker = null
         isPulling = false
@@ -85,10 +92,11 @@ internal fun AutofillPopup(
     }
 
     fun pullCurrentReferences() {
+        if (!canChangePreview()) return
         val ticket = ++pullSerial
         isPulling = true
         pullFailed = false
-        fun isCurrent() = active && visible && ticket == pullSerial && sourceMarker === latestMarker
+        fun isCurrent() = ticket == pullSerial && canChangePreview()
         onPullFromAniList(ids, priorityIndex, { data ->
             if (isCurrent()) {
                 isPulling = false
@@ -146,12 +154,12 @@ internal fun AutofillPopup(
                 }
                 Button(
                     onClick = {
-                        if (!selectedAny || isPulling || pullFailed || sourceMarker !== latestMarker) return@Button
+                        if (!canChangePreview() || !selectedAny || isPulling || pullFailed) return@Button
                         val ticket = pullSerial
                         showConfirmation(
                             message = "Apply the selected AniList fields? This can replace values in your draft.",
                             onAccept = {
-                                if (active && visible && !isPulling && !pullFailed && ticket == pullSerial && sourceMarker === latestMarker) {
+                                if (canChangePreview() && !isPulling && !pullFailed && ticket == pullSerial) {
                                     selectedPartTotals = emptySet()
                                     onConfirm(selection)
                                 }
@@ -207,39 +215,41 @@ internal fun AutofillPopup(
                         references, preview, forManga, uniqueLinks, partOptions, selectedPartTotals,
                         enabled = !isPulling && !pullFailed,
                         onChecked = { option, checked ->
-                            selectedPartTotals = if (checked) selectedPartTotals + option else selectedPartTotals - option
+                            if (canChangePreview() && !isPulling && !pullFailed) {
+                                selectedPartTotals = if (checked) selectedPartTotals + option else selectedPartTotals - option
+                            }
                         },
                     )
                     AutofillSelectorUI(
                         preview,
                         nameOptions.indexOf(selectedName),
-                        onSelectedNameIdxChange = { selectedName = nameOptions[it] },
+                        onSelectedNameIdxChange = select { selectedName = nameOptions[it] },
                         yearRadioIdx = yearRadioIdx,
-                        onYearRadioIdxChange = { yearRadioIdx = it },
+                        onYearRadioIdxChange = select { yearRadioIdx = it },
                         nameOptions = nameOptions,
                         selectedStudios = selectedStudios,
-                        onSelectedStudiosChange = { selectedStudios = it },
+                        onSelectedStudiosChange = select { selectedStudios = it },
                         selectedAuthor = selectedAuthor,
-                        onSelectedAuthorChange = { selectedAuthor = it },
+                        onSelectedAuthorChange = select { selectedAuthor = it },
                         selectedGenres = selectedGenres,
-                        onSelectedGenresChange = { selectedGenres = it },
+                        onSelectedGenresChange = select { selectedGenres = it },
                         selectedTags = selectedTags,
-                        onSelectedTagsChange = { selectedTags = it },
+                        onSelectedTagsChange = select { selectedTags = it },
                         coverChecked = coverChecked,
-                        onCoverCheckedChange = { coverChecked = it },
+                        onCoverCheckedChange = select { coverChecked = it },
                         bannerChecked = bannerChecked,
-                        onBannerCheckedChange = { bannerChecked = it },
+                        onBannerCheckedChange = select { bannerChecked = it },
                         airingWeekday = airingWeekday,
                         airingChecked = airingChecked,
-                        onAiringCheckedChange = { airingChecked = it },
+                        onAiringCheckedChange = select { airingChecked = it },
                         epsChecked = epsChecked,
-                        onEpsCheckedChange = { epsChecked = it },
+                        onEpsCheckedChange = select { epsChecked = it },
                         totalEpisodes = totalEpisodes,
                         entryProgress = entryProgress,
                         nameChecked = nameChecked,
-                        onNameCheckedChange = { nameChecked = it },
+                        onNameCheckedChange = select { nameChecked = it },
                         yearChecked = yearChecked,
-                        onYearCheckedChange = { yearChecked = it },
+                        onYearCheckedChange = select { yearChecked = it },
                         forManga = forManga
                     )
                 }

@@ -7,6 +7,7 @@ import org.anibeaver.anibeaver.core.ExportController
 import org.anibeaver.anibeaver.core.ExportData
 import org.anibeaver.anibeaver.core.ExportTag
 import org.anibeaver.anibeaver.core.LibraryRestorePreview
+import org.anibeaver.anibeaver.core.LibraryRestoreSummary
 import org.anibeaver.anibeaver.core.withPortableArtwork
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.db.entities.AnimeEntryEntity
@@ -35,43 +36,94 @@ class LibraryRestorePreviewTest {
     private val tagsOnlyBackup = ExportData(emptyList(), listOf(ExportTag(2, "New tag", "#ffffff", "GENRE")))
 
     @Test
-    fun betaCustomTagsBecomeGenresWithoutChangingIdsOrLosingLinks() = withLibrary { path ->
-        val json = checkNotNull(javaClass.getResourceAsStream("/backups/beta-library.json"))
-            .bufferedReader().use { it.readText() }
-        val preview = LibraryRestorePreview.inspect(json, portableArtworkSupported = true)
-        assertEquals(1, preview.summary.anime)
-        assertEquals(5, preview.summary.tags)
-        open(path) { it.applyLibraryRestore(preview) }
-        open(path) { db ->
-            val restored = db.tagDao().getEntriesWithTags().single()
-            assertEquals(42, restored.entry.id)
-            assertEquals(listOf(8, 7), restored.entry.genreTagIds)
-            assertEquals(listOf(9), restored.entry.studioTagIds)
-            assertEquals(listOf(11), restored.entry.authorTagIds)
-            assertEquals(listOf(7, 8, 9, 11), restored.tags.map { it.id }.sorted())
-            assertEquals(listOf(7, 8, 10), db.tagDao().getAllTags().filter { it.type == TagType.GENRE }.map { it.id }.sorted())
-            assertEquals("123", db.referenceDao().getByEntryId(42).single().anilistId)
-        }
+    fun releasedBetaExportRestoresCustomTagsAsGenresAfterReopen() = withLibrary { path ->
+        checkLegacyRestore(path, "beta-library.json", animeGenreIds = listOf(8, 7))
     }
 
     @Test
-    fun beta2WithoutCustomTagsDropsDanglingMembershipsAfterRestoreAndReopen() = withLibrary { path ->
-        val backup = beta2WithDanglingTags()
-        val preview = LibraryRestorePreview.inspect(ExportController.exportToJson(backup), true)
-        open(path) { it.applyLibraryRestore(preview) }
-        open(path) { db ->
-            val restored = db.tagDao().getEntriesWithTags().single()
-            assertEquals(listOf(1), restored.entry.genreTagIds)
-            assertEquals(listOf(2), restored.entry.studioTagIds)
-            assertEquals(listOf(3), restored.entry.authorTagIds)
-            assertEquals(listOf(1, 2, 3), restored.tags.map { it.id }.sorted())
+    fun releasedBeta2ExportRestoresOnlyMembershipsPresentInTheFileAfterReopen() = withLibrary { path ->
+        checkLegacyRestore(path, "beta2-library.json", animeGenreIds = listOf(8))
+    }
+
+    private suspend fun checkLegacyRestore(path: Path, fixture: String, animeGenreIds: List<Int>) {
+        val original = AnimeEntryEntity(id = 42, animeName = "Before restore", genreTagIds = listOf(oldTag.id))
+        val originalReference = ReferenceEntity(entryId = 42, note = "Original", anilistId = "", orderIndex = 0)
+        val images = Files.createDirectory(path.resolveSibling("images"))
+        val selected = path.resolveSibling("selected.json")
+        checkNotNull(javaClass.getResourceAsStream("/backups/$fixture")).use { Files.copy(it, selected) }
+        val before = open(path) { db ->
+            db.getDao().upsert(original)
+            db.tagDao().upsertTag(oldTag)
+            db.tagDao().upsertEntryTags(listOf(EntryTagEntity(original.id, oldTag.id)))
+            db.referenceDao().insertAll(listOf(originalReference))
+            db.readLibrarySnapshot()
         }
+
+        val preview = LibraryRestorePreview.inspect(Files.readAllBytes(selected).decodeToString(throwOnInvalidSequence = true), true)
+        assertEquals(LibraryRestoreSummary(
+            entries = 2, anime = 1, manga = 1, tags = 5, references = 3,
+            bundledArtwork = 0, remoteArtworkSlots = 1, legacyArtworkPaths = true,
+        ), preview.summary)
+        open(path) { assertEquals(before, it.readLibrarySnapshot()) }
+        assertEquals(0L, Files.list(images).use { it.count() })
+
+        Files.delete(selected)
+        open(path) { it.applyLibraryRestore(preview, imagesDir = { images }) }
+        open(path) { db ->
+            val entries = db.tagDao().getEntriesWithTags().associateBy { it.entry.id }
+            assertEquals(setOf(42, 57), entries.keys)
+            val anime = entries.getValue(42)
+            val manga = entries.getValue(57)
+            val remoteDestination = Path.of(anime.entry.coverArtLocalPath)
+            assertEquals(images, remoteDestination.parent)
+            assertTrue(Files.notExists(remoteDestination)) // restore does not download or materialize foreign artwork
+            assertEquals(AnimeEntryEntity(
+                id = 42, animeName = "Faux Observatory", releaseYear = "2025",
+                description = "Signal from 東京\nSecond line: \"keep this\".", rating = 8.5f, status = 2, releasingEvery = 4,
+                coverArtSource = "https://example.invalid/observatory.png", coverArtLocalPath = remoteDestination.toString(),
+                bannerArtSource = "custom", genreTagIds = animeGenreIds, studioTagIds = listOf(9), authorTagIds = listOf(11),
+                episodesTotal = 12, episodesProgress = 3, rewatches = 2, type = 0,
+            ), anime.entry)
+            assertEquals(AnimeEntryEntity(
+                id = 57, animeName = "纸鹤 Almanac", releaseYear = "2019", description = "Fictional field notes & sketches.",
+                status = 1, releasingEvery = 7, coverArtSource = "empty", bannerArtSource = "empty",
+                genreTagIds = listOf(7), authorTagIds = listOf(11), episodesTotal = 0, episodesProgress = 19, rewatches = 1, type = 1,
+            ), manga.entry)
+            assertEquals(animeGenreIds.toSet() + setOf(9, 11), anime.tags.map { it.id }.toSet())
+            assertEquals(setOf(7, 11), manga.tags.map { it.id }.toSet())
+            assertEquals(listOf(
+                TagEntity(7, "Pépites", "#aabbcc", TagType.GENRE),
+                TagEntity(8, "Mystery", "#121212", TagType.GENRE),
+                TagEntity(9, "Fixture Studio", "#111111", TagType.STUDIO),
+                TagEntity(10, "Unused label", "#aaaaaa", TagType.GENRE),
+                TagEntity(11, "Fixture Author", "#bbbbbb", TagType.AUTHOR),
+            ), db.tagDao().getAllTags().sortedBy { it.id })
+            assertEquals(listOf(
+                ReferenceEntity(entryId = 42, note = "Special after the prologue", anilistId = "", orderIndex = 0),
+                ReferenceEntity(entryId = 42, note = "First broadcast", anilistId = "123", name = "Season one", orderIndex = 1, isPriority = true),
+            ), db.referenceDao().getByEntryId(42).map { it.copy(id = 0) })
+            assertEquals(listOf(
+                ReferenceEntity(entryId = 57, note = "Paper edition", anilistId = "456", name = "Volume one", orderIndex = 0, isPriority = true),
+            ), db.referenceDao().getByEntryId(57).map { it.copy(id = 0) })
+        }
+        assertEquals(0L, Files.list(images).use { it.count() })  // v1 never bundled image bytes
+    }
+
+    @Test
+    fun legacyCustomListsDoNotDuplicateGenresOrMisclassifyStudios() {
+        val backup = currentBackupWithDanglingTags().copy(version = 1)
+        val entry = backup.entries.single().copy(customTagIds = listOf(1, 1, 2, 98))
+        val json = ExportController.exportToJson(backup.copy(entries = listOf(entry)))
+        val restored = ExportController.importFromJson(json).entries.single()
+        assertEquals(listOf(1), restored.genreTagIds)
+        assertEquals(listOf(2), restored.studioTagIds)
+        assertEquals(emptyList(), restored.customTagIds)
     }
 
     @Test
     fun currentBackupFormatsStillRejectDanglingMemberships() {
         for (version in 2..3) {
-            val json = ExportController.exportToJson(beta2WithDanglingTags().copy(version = version))
+            val json = ExportController.exportToJson(currentBackupWithDanglingTags().copy(version = version))
             val error = assertFailsWith<IllegalArgumentException> { LibraryRestorePreview.inspect(json, true) }
             assertContains(error.message.orEmpty(), "missing tags")
         }
@@ -125,11 +177,11 @@ class LibraryRestorePreviewTest {
         assertContains(missing.message.orEmpty(), "Invalid artwork references")
     }
 
-    private fun beta2WithDanglingTags() = ExportController.convertToExportData(
+    private fun currentBackupWithDanglingTags() = ExportController.convertToExportData(
         listOf(AnimeEntryEntity(id = 42, genreTagIds = listOf(99, 1), studioTagIds = listOf(2, 98), authorTagIds = listOf(97, 3))),
         emptyMap(),
         listOf(oldTag, oldTag.copy(id = 2, type = TagType.STUDIO), oldTag.copy(id = 3, type = TagType.AUTHOR)),
-    ).copy(version = 1)
+    )
 
     @Test
     fun restoreAtIdCeilingPreservesIdsAndLeavesBothAllocatorsUsableAfterReopen() = withLibrary { path ->

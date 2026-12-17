@@ -11,7 +11,8 @@ fun ImageInput(
     modifier: Modifier = Modifier,
     imagePath: String?,
     onImagePathChange: (String) -> Unit,
-    onClick: () -> Unit = {}
+    enabled: Boolean = true,
+    onClick: () -> Unit = {},
 ) {
     var platformFileToShow: PlatformFile? by remember {
         mutableStateOf(imagePath?.let { PlatformFile(it) })
@@ -24,7 +25,8 @@ fun ImageInput(
     ImagePreview(
         modifier = modifier,
         file = platformFileToShow,
-        onClick = onClick
+        enabled = enabled,
+        onClick = onClick,
     )
 }
 

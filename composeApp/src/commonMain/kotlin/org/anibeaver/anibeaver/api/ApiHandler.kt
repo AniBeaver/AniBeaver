@@ -351,6 +351,7 @@ enum class RequestType(val query: String, val associateClass: KClass<*>) {
                             native
                         }
                         id
+                        episodes
                     }
                 }
             }""",

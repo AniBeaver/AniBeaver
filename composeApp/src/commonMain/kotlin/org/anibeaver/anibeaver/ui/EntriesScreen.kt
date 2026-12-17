@@ -50,6 +50,8 @@ fun EntriesScreen(
     onAddManual: () -> Unit,
     onAddFromAniList: () -> Unit,
     showAddActions: Boolean = true,
+    isCurrentDestination: () -> Boolean = { true },
+    canOpenEditor: () -> Boolean = { true },
 ) {
     if (!viewModel.libraryCacheAvailable) {
         Text(LIBRARY_REFRESH_REQUIRED, Modifier.padding(16.dp))
@@ -72,12 +74,8 @@ fun EntriesScreen(
             }
         }
     }
-    var showEditEntryPopup by remember { mutableStateOf(false) }
-    var showAutofillPopup by remember { mutableStateOf(false) }
-    var currentEditedEntryId by remember { mutableStateOf<Int?>(null) }
-    var editorBase by remember { mutableStateOf<EntryData?>(null) }
-    var editorSaving by remember { mutableStateOf(false) }
-    var editorSaveResult by remember { mutableStateOf<EditorSaveResult?>(null) }
+    var activeEditor by remember(viewModel, forManga) { mutableStateOf<EntryEditorSession?>(null) }
+    DisposableEffect(Unit) { onDispose { activeEditor = null } }
     var showManageTags by remember { mutableStateOf(false) }
     var filterDraftRevision by remember(viewModel, forManga) { mutableStateOf<Long?>(null) }
     val draftRevision = filterDraftRevision
@@ -111,14 +109,11 @@ fun EntriesScreen(
         val columns = max(1, ((gridWidth + cardSpacing) / (340.dp + cardSpacing)).toInt())
         val cardWidth = ((gridWidth - cardSpacing * (columns - 1)) / columns).coerceAtMost(440.dp)
 
-        fun showEntryPopup(entry: Entry, alsoShowAutofillPopup: Boolean = false) {
-            if (showEditEntryPopup || !viewModel.libraryCacheAvailable) return
-            if (EntriesController.getEntryDataById(entry.id) !== entry.entryData) return
-            currentEditedEntryId = entry.id
-            editorBase = entry.entryData
-            editorSaveResult = null
-            showAutofillPopup = alsoShowAutofillPopup
-            showEditEntryPopup = true
+        fun showEntryPopup(entry: Entry) {
+            if (activeEditor != null || !isCurrentDestination() || !canOpenEditor() || !viewModel.libraryCacheAvailable) return
+            val initial = entry.entryData
+            if (EntriesController.getEntryDataById(entry.id) !== initial) return
+            activeEditor = EntryEditorSession(forManga, entry.id, initial)
         }
 
         Column(
@@ -133,9 +128,10 @@ fun EntriesScreen(
             val criteria = remember(applied, tagTypes, currentEntryType) { applied.activeCriteria(tagTypes, currentEntryType) }
             val matchesFilters = remember(applied, tagTypes, currentEntryType) { applied.entryPredicate(tagTypes, currentEntryType) }
             val query = titleSearch.trim()
-            val matchingEntries = entriesOfCurrentType.filter {
-                matchesFilters(it.entryData) && (query.isEmpty() || it.entryData.title?.contains(query, ignoreCase = true) == true)
+            val searchedEntries = entriesOfCurrentType.filter {
+                query.isEmpty() || it.entryData.title?.contains(query, ignoreCase = true) == true
             }
+            val matchingEntries = searchedEntries.filter { matchesFilters(it.entryData) }
 
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FlowRow(
@@ -221,30 +217,17 @@ fun EntriesScreen(
                 }
             }
 
-            if (showEditEntryPopup) {
-                EditEntryPopup(
-                    show = showEditEntryPopup,
-                    onDismiss = { showEditEntryPopup = false },
-                    onConfirm = { entryData ->
-                        if (!editorSaving && editorSaveResult != EditorSaveResult.Conflict) {
-                            editorSaving = true
-                            editorSaveResult = null
-                            viewModel.upsertAnimeEntry(currentEditedEntryId, entryData.copy(
-                                trackingRevision = editorBase?.trackingRevision,
-                            )) { result ->
-                                editorSaving = false
-                                editorSaveResult = result
-                                if (result == EditorSaveResult.Saved) showEditEntryPopup = false
-                            }
-                        }
-                    },
-                    forceShowAutofillPopup = showAutofillPopup,
-                    alIdToBePassed = "",
-                    initialValues = editorBase,
-                    forManga = forManga,
-                    saving = editorSaving,
-                    saveConflict = editorSaveResult == EditorSaveResult.Conflict,
-                    saveFailed = editorSaveResult == EditorSaveResult.Failed,
+            // Dispose the old route's dialog on navigation, but let an accepted write finish.
+            val currentDestination = isCurrentDestination()
+            val editor = activeEditor
+            if (editor != null && currentDestination) {
+                DisposableEffect(editor) {
+                    onDispose { if (activeEditor === editor && !isCurrentDestination()) activeEditor = null }
+                }
+                EditEntrySessionPopup(
+                    editor, viewModel,
+                    isCurrent = { activeEditor === editor && isCurrentDestination() },
+                    onClose = { activeEditor = null },
                 )
             }
             ManageTagsModal(
@@ -271,6 +254,8 @@ fun EntriesScreen(
                             filterDraftRevision = null
                         }
                     },
+                    previewEntries = searchedEntries.map { it.entryData },
+                    hasTitleSearch = query.isNotEmpty(),
                     initialFilter = filterState.filterData,
                     forManga = forManga,
                 )

@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.unit.dp
 
 @Composable
@@ -22,14 +23,19 @@ fun SpinBox(
     filter: (String) -> String = { it },
     maxLength: Int = Int.MAX_VALUE,
     label: String = "",
-    highlightIfEmpty: Boolean = false
+    highlightIfEmpty: Boolean = false,
+    onInputBlur: (() -> Unit)? = null,
+    enabled: Boolean = true,
+    canEdit: () -> Boolean = { enabled },
 ) {
     val shouldHighlight = highlightIfEmpty && value.isEmpty()
 
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
         OutlinedTextField(
             value = value,
+            enabled = enabled,
             onValueChange = {
+                if (!canEdit()) return@OutlinedTextField
                 var filtered = filter(it)
                 if (filtered.length > maxLength) filtered = filtered.take(maxLength)
                 onValueChange(filtered)
@@ -37,7 +43,8 @@ fun SpinBox(
             singleLine = true,
             modifier = Modifier
                 .weight(1f)
-                .widthIn(min = 48.dp, max = 72.dp),
+                .widthIn(min = 48.dp, max = 72.dp)
+                .then(if (onInputBlur == null) Modifier else Modifier.onFocusChanged { if (!it.isFocused) onInputBlur() }),
             label = if (label.isNotEmpty()) {
                 { Text(label) }
             } else null,
@@ -53,8 +60,8 @@ fun SpinBox(
             }
         )
         UpDownButtons(
-            onIncrement = onIncrement,
-            onDecrement = onDecrement
+            onIncrement = if (enabled) ({ if (canEdit()) onIncrement() }) else null,
+            onDecrement = if (enabled) ({ if (canEdit()) onDecrement() }) else null,
         )
     }
 }
