@@ -3,7 +3,9 @@
 package org.anibeaver.anibeaver.ui
 
 import androidx.compose.runtime.*
+import androidx.lifecycle.viewModelScope
 import androidx.room.Room
+import androidx.room.RoomDatabase
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
 import java.nio.file.Files
@@ -29,6 +31,7 @@ import androidx.compose.ui.unit.IntSize
 import io.github.vinceglb.filekit.FileKit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.cancel
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
@@ -36,6 +39,7 @@ import kotlinx.serialization.json.jsonPrimitive
 import org.anibeaver.anibeaver.api.ApiHandler
 import org.anibeaver.anibeaver.api.DesktopApiAuthorizationHandler
 import org.anibeaver.anibeaver.api.withLookup
+import org.anibeaver.anibeaver.core.EntriesController
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.Settings
 import org.anibeaver.anibeaver.core.datastructures.EntryData
@@ -206,6 +210,629 @@ class EditEntryPopupLayoutTest {
         assertEquals(3, season.progress)
         assertEquals(12, season.total)
         assertEquals(1, saved?.episodesProgress)
+    }
+
+    @Test
+    fun editorCompletionFillsOnlyTheSelectedSeason() = withEditor(360, 440, fontScale = 1.3f, fixture = EntryData(
+        title = "Grouped anime", episodesProgress = 2, episodesTotal = 40, rewatches = 3,
+        references = listOf(
+            Reference(note = "First", alId = "42", progress = 3, total = 8, status = Status.Watching),
+            Reference(note = "Second", alId = "", progress = 1, total = 12, status = Status.Paused),
+        ),
+    )) {
+        scrollTo("Watched")
+        scrollTo("In Progress")
+        activate("In Progress")
+        click("Completed")
+        scrollTo("Watched", direction = -1f)
+        assertEquals("8", fieldText("Watched"), "Choosing Completed fills the selected season's known total")
+        activate("Save changes")
+        val draft = assertNotNull(saved)
+        assertEquals(listOf(8, 1), draft.references.map { it.progress })
+        assertEquals(listOf(Status.Completed, Status.Paused), draft.references.map { it.status })
+        assertEquals(2, draft.episodesProgress)
+        assertEquals(3, draft.rewatches)
+    }
+
+    @Test
+    fun editorCompletionDerivesOverallStatusWithoutFillingTheParentCounter() = withEditor(420, 520, fixture = EntryData(
+        title = "Grouped anime", episodesProgress = 2, episodesTotal = 40, rewatches = 3,
+        references = listOf(
+            Reference(note = "First", alId = "42", progress = 8, total = 8, status = Status.Completed),
+            Reference(note = "Last", alId = "", progress = 1, total = 12),
+        ),
+    )) {
+        scrollTo("Set status")
+        click("Set status")
+        click("Completed")
+        awaitMenuClosed("Unset")
+        activate("Save changes")
+        val draft = assertNotNull(saved)
+        assertEquals(Status.Completed, draft.status, "Finishing the last season completes the entry")
+        assertEquals(2, draft.episodesProgress)
+        assertEquals(40, draft.episodesTotal)
+        assertEquals(3, draft.rewatches)
+    }
+
+    @Test
+    fun editorCompletionKeepsSeasonDerivedStatusReadOnly() = withEditor(360, 440, fixture = EntryData(
+        title = "Grouped anime", status = Status.Watching, episodesProgress = 2, episodesTotal = 4,
+        references = listOf(Reference(note = "First", alId = "42", progress = 3, total = 8)),
+    )) {
+        scrollTo("Status")
+        assertFalse(isActionEnabled("Status"), "Overall status should not offer a bulk completion action")
+        scrollTo("Set by season tracking")
+        assertLabelFits("Set by season tracking")
+        scrollTo("Ep. Progress", direction = -1f)
+        setText("Ep. Progress", "4")
+        activate("Save changes")
+        val draft = assertNotNull(saved)
+        assertEquals(Status.Watching, draft.status, "The independent parent counter must not override season status")
+        assertEquals(4, draft.episodesProgress)
+        assertEquals(3, draft.references.single().progress)
+    }
+
+    @Test
+    fun editorCompletionAddingAnUnfinishedSeasonReopensTheEntry() = withEditor(420, 440, fixture = EntryData(
+        title = "Grouped anime", status = Status.Completed, episodesProgress = 2,
+        references = listOf(Reference(note = "First", alId = "42", progress = 8, total = 8, status = Status.Completed)),
+    )) {
+        scrollTo("Add season", description = true)
+        activateDescription("Add season")
+        activate("Manual season")
+        awaitMenuClosed("Manual season")
+        activate("Save changes")
+        val draft = assertNotNull(saved)
+        assertEquals(Status.Watching, draft.status)
+        assertNull(draft.references.last().progress)
+        assertNull(draft.references.last().status)
+        assertEquals(2, draft.episodesProgress)
+    }
+
+    @Test
+    fun editorCompletionAddingTheFirstManualSeasonMovesAStandaloneEntryToPlanning() = withEditor(420, 440, fixture = EntryData(
+        title = "Previously standalone", status = Status.Completed, episodesProgress = 14, episodesTotal = 14,
+    )) {
+        scrollTo("Add season", description = true)
+        activateDescription("Add season")
+        activate("Manual season")
+        awaitMenuClosed("Manual season")
+        activate("Save changes")
+        val draft = assertNotNull(saved)
+        assertEquals(Status.Planning, draft.status, "A newly added manual season is not finished or in progress")
+        assertEquals(14, draft.episodesProgress)
+        assertNull(draft.references.single().status)
+    }
+
+    @Test
+    fun editorCompletionLinkingTheOnlyManualSeasonRestoresTheLiveParentFallback() = runBlocking {
+        withAniListFixture { provider ->
+            provider.searchEpisodeCount.set(12)
+            val original = AnimeEntryEntity(animeName = "Standalone anime", status = Status.Completed.id,
+                episodesProgress = 2, episodesTotal = 14, rewatches = 3)
+            val visibleStatuses = mutableListOf<String>()
+            val (parent, seasons) = editAndReopenTrackingEntry(original, api = provider.api) {
+                scrollTo("Add season", description = true)
+                activateDescription("Add season")
+                activate("Manual season")
+                awaitMenuClosed("Manual season")
+                scrollTo("Set by season tracking", direction = -1f)
+                assertTrue(hasVisibleText("Planning"))
+                assertFalse(isActionEnabled("Status"))
+
+                scrollTo("Link to AniList", description = true)
+                activateDescription("Link to AniList")
+                selectFixtureSeason()
+                scrollTo("Status", direction = -1f)
+                assertTrue(isActionEnabled("Status"), "The existing row now only supplies a catalog link")
+                visibleStatuses += fieldText("Status")
+                scrollTo("Ep. Progress", direction = -1f)
+                setText("Ep. Progress", "14")
+                scrollTo("Status")
+                visibleStatuses += fieldText("Status")
+            }
+            assertEquals(listOf("Completed", "Completed", "Completed"), visibleStatuses + Status.fromId(parent.status)?.displayName,
+                "The dropdown after linking, after editing the parent count, and the stored parent must agree")
+            assertEquals(original.copy(id = parent.id, episodesProgress = 14), parent)
+            val season = seasons.single()
+            assertEquals("42", season.anilistId)
+            assertNull(season.progress)
+            assertNull(season.total, "Linking an existing row does not apply the catalog count")
+            assertNull(season.status)
+            assertEquals(1, provider.requests.get(), "Only the catalog search should contact the fixture")
+        }
+    }
+
+    @Test
+    fun editorCompletionExplicitZeroWithKnownTotalMakesTheNewLinkedSeasonPlanning() = runBlocking {
+        withAniListFixture { provider ->
+            provider.searchEpisodeCount.set(12)
+            val original = AnimeEntryEntity(animeName = "Standalone anime", status = Status.Completed.id,
+                episodesProgress = 14, episodesTotal = 14, rewatches = 3)
+            var statusIsManual = true
+            var showsPlanning = false
+            val (parent, seasons) = editAndReopenTrackingEntry(original, api = provider.api) {
+                scrollTo("Add season", description = true)
+                activateDescription("Add season")
+                click("From AniList…")
+                selectFixtureSeason()
+                scrollTo("Status", direction = -1f)
+                assertTrue(isActionEnabled("Status"), "A catalog total without watched progress is not personal tracking")
+                assertEquals("Completed", fieldText("Status"))
+                scrollTo("Watched")
+                assertEquals("", fieldText("Watched"))
+                focusField("Watched")
+                type("0")
+                assertEquals("0", fieldText("Watched"))
+                scrollTo("Status", direction = -1f)
+                statusIsManual = isActionEnabled("Status")
+                showsPlanning = hasVisibleText("Planning") && hasText("Set by season tracking")
+            }
+            val season = seasons.single()
+            assertEquals("42", season.anilistId)
+            assertEquals(0, season.progress)
+            assertEquals(12, season.total)
+            assertNull(season.status, "Derived Planning is not an explicit per-season status")
+            assertEquals(Triple(false, true, Status.Planning), Triple(statusIsManual, showsPlanning, Status.fromId(parent.status)),
+                "An explicitly unstarted season should show derived Planning and save it on the parent")
+            assertEquals(original.copy(id = parent.id, status = Status.Planning.id), parent)
+            assertEquals(1, provider.requests.get(), "Only the catalog search should contact the fixture")
+        }
+    }
+
+    @Test
+    fun editorCompletionUnlinkingAnUntouchedCatalogRowMakesItATrackedManualSeason() = withAniListFixture { provider ->
+        val catalog = Reference(note = "Catalog link", alId = "42")
+        withEditor(680, 730, fixture = EntryData(title = "Legacy anime", status = Status.Paused,
+            references = listOf(catalog)), api = provider.api) {
+            scrollTo("Status")
+            assertTrue(isActionEnabled("Status"))
+            assertEquals("On Hold", fieldText("Status"))
+            scrollTo("Manage AniList link", description = true)
+            activateDescription("Manage AniList link")
+            activate("Unlink")
+            awaitMenuClosed("Unlink")
+            scrollTo("Status", direction = -1f)
+            assertFalse(isActionEnabled("Status"))
+            val showsPlanning = hasVisibleText("Planning") && hasText("Set by season tracking")
+            activate("Save changes")
+            val draft = assertNotNull(saved)
+            assertEquals(true to Status.Planning, showsPlanning to draft.status,
+                "Unlinking alone makes the blank row an intentional manual season")
+            assertEquals(listOf(catalog.copy(alId = "", linkRevision = catalog.linkRevision + 1)), draft.references)
+            assertEquals(0, provider.requests.get(), "Unlink is local")
+        }
+    }
+
+    @Test
+    fun editorCompletionPreservesLegacyStatusAfterRenameReorderAndCatalogTotals() = runBlocking {
+        withAniListFixture { provider ->
+            provider.failMetadata.set(false)
+            val original = AnimeEntryEntity(animeName = "Legacy anime", status = Status.Paused.id,
+                episodesProgress = 2, episodesTotal = 31, rewatches = 3)
+            val (parent, seasons) = editAndReopenTrackingEntry(original, api = provider.api, references = listOf(
+                ReferenceEntity(entryId = 0, note = "Linked", anilistId = "42", orderIndex = 0, progress = 12),
+                ReferenceEntity(entryId = 0, note = "Manual", anilistId = "", orderIndex = 1, progress = 8, total = 8),
+            )) {
+                scrollTo("Updates when you edit season tracking")
+                assertTrue(hasVisibleText("On Hold"))
+                scrollTo("Anime Name", direction = -1f)
+                setText("Anime Name", "Renamed legacy anime")
+                scrollTo("Move Down", description = true)
+                activateDescription("Move Down")
+                scrollTo("AniList metadata", direction = -1f)
+                activate("AniList metadata")
+                awaitText("Choose fields to apply")
+                val choice = "Season 2: 12 episodes"
+                scrollTo(choice)
+                activate(choice)
+                activate("Apply selected fields")
+                activate("Yes")
+                scrollTo("Updates when you edit season tracking", direction = -1f)
+                assertTrue(hasVisibleText("On Hold"))
+                assertFalse(isActionEnabled("Status"))
+            }
+            assertEquals(original.copy(id = parent.id, animeName = "Renamed legacy anime"), parent)
+            assertEquals(listOf("Manual", "Linked"), seasons.map { it.note })
+            assertEquals(listOf(8, 12), seasons.map { it.total })
+            assertEquals(listOf(8, 12), seasons.map { it.progress })
+            assertTrue(seasons.all { it.status == null })
+            assertEquals(1, provider.requests.get())
+        }
+    }
+
+    @Test
+    fun editorCompletionRetypingASeasonTotalPreservesTheExplicitSeasonAndParentStatus() = runBlocking {
+        val original = AnimeEntryEntity(animeName = "Paused season", status = Status.Paused.id)
+        var showsOnHold = false
+        val (parent, seasons) = editAndReopenTrackingEntry(original, references = listOf(
+            ReferenceEntity(entryId = 0, note = "Manual", anilistId = "", orderIndex = 0,
+                progress = 3, total = 12, status = Status.Paused.id),
+        )) {
+            scrollTo("Total")
+            selectFieldText("Total")
+            type("1")
+            assertEquals("1", fieldText("Total"))
+            assertTrue(hasVisibleText("Completed"), "The temporarily satisfied total must still complete immediately")
+            type("2")
+            assertEquals("12", fieldText("Total"))
+            scrollTo("Season name", direction = -1f)
+            focusField("Season name")
+            scrollTo("Set by season tracking", direction = -1f)
+            showsOnHold = hasVisibleText("On Hold")
+        }
+        val season = seasons.single()
+        assertEquals(3, season.progress)
+        assertEquals(12, season.total)
+        assertEquals(Triple(true, Status.Paused, Status.Paused),
+            Triple(showsOnHold, season.status?.let(Status::fromId), Status.fromId(parent.status)),
+            "Retyping the original total must restore visible On Hold and preserve both stored statuses")
+    }
+
+    @Test
+    fun editorCompletionRetypingAParentTotalPreservesTheManualParentStatus() = runBlocking {
+        val original = AnimeEntryEntity(animeName = "Dropped standalone anime", status = Status.Dropped.id,
+            episodesProgress = 3, episodesTotal = 12)
+        var visibleStatus = ""
+        val (parent, seasons) = editAndReopenTrackingEntry(original) {
+            scrollTo("Eps Total")
+            selectFieldText("Eps Total")
+            type("1")
+            assertEquals("1", fieldText("Eps Total"))
+            scrollTo("Status")
+            assertEquals("Completed", fieldText("Status"))
+            type("2")
+            assertEquals("12", fieldText("Eps Total"))
+            scrollTo("Anime Name", direction = -1f)
+            focusField("Anime Name")
+            scrollTo("Status")
+            visibleStatus = fieldText("Status")
+        }
+        assertEquals("Dropped" to Status.Dropped, visibleStatus to Status.fromId(parent.status),
+            "Retyping the original total must restore Dropped after blur and save it to the parent")
+        assertEquals(original.copy(id = parent.id), parent)
+        assertTrue(seasons.isEmpty())
+    }
+
+    @Test
+    fun editorCompletionADistinctCountEditCanReopenANewlyCompletedSeason() = withEditor(680, 730, fixture = EntryData(
+        title = "Paused season", status = Status.Paused,
+        references = listOf(Reference(note = "Manual", alId = "", progress = 3, total = 12, status = Status.Paused)),
+    )) {
+        scrollTo("Total")
+        selectFieldText("Total")
+        type("3")
+        assertTrue(hasVisibleText("Completed"))
+        scrollTo("Watched", direction = -1f)
+        selectFieldText("Watched")
+        type("2")
+        assertTrue(hasVisibleText("In Progress"), "An independent progress edit can reopen a completed season")
+        activate("Save changes")
+        assertEquals(Status.Watching, saved?.references?.single()?.status)
+        assertEquals(Status.Watching, saved?.status)
+    }
+
+    @Test
+    fun editorCompletionADistinctCountEditCanReopenANewlyCompletedParent() = withEditor(680, 730, fixture = EntryData(
+        title = "Paused standalone anime", status = Status.Paused, episodesProgress = 3, episodesTotal = 12,
+    )) {
+        scrollTo("Eps Total")
+        selectFieldText("Eps Total")
+        type("3")
+        scrollTo("Status")
+        assertEquals("Completed", fieldText("Status"))
+        scrollTo("Ep. Progress", direction = -1f)
+        selectFieldText("Ep. Progress")
+        type("2")
+        scrollTo("Status")
+        assertEquals("In Progress", fieldText("Status"), "An independent progress edit can reopen a completed parent")
+        activate("Save changes")
+        assertEquals(Status.Watching, saved?.status)
+    }
+
+    @Test
+    fun editorCompletionRetypingTheSameTotalLeavesTheDraftClean() {
+        val standalone = EntryData(title = "Standalone anime", status = Status.Dropped, episodesProgress = 3, episodesTotal = 12)
+        val grouped = EntryData(title = "Legacy anime", status = Status.Dropped,
+            references = listOf(Reference(note = "Manual", alId = "", progress = 3, total = 12, status = Status.Paused)))
+        for ((entry, label) in listOf(standalone to "Eps Total", grouped to "Total")) {
+            withEditor(680, 730, fixture = entry) {
+                scrollTo(label)
+                selectFieldText(label)
+                type("1")
+                type("2")
+                assertEquals("12", fieldText(label))
+                activate("Cancel")
+                assertFalse(isOpen, "Restoring $label and the explicit statuses must not trigger a discard prompt")
+                assertNull(saved)
+            }
+        }
+    }
+
+    @Test
+    fun editorCompletionRemovingTheOnlyUnfinishedSeasonCompletesTheEntry() = withEditor(480, 600, fixture = EntryData(
+        title = "Grouped anime", status = Status.Watching, episodesProgress = 2,
+        references = listOf(
+            Reference(note = "First", alId = "42", progress = 8, total = 8, status = Status.Completed),
+            Reference(note = "Last", alId = "", progress = 1, total = 12, status = Status.Watching),
+        ),
+    )) {
+        scrollTo("Remove Last", description = true)
+        activateDescription("Remove Last")
+        activate("Save changes")
+        val draft = assertNotNull(saved)
+        assertEquals(Status.Completed, draft.status)
+        assertEquals("First", draft.references.single().note)
+        assertEquals(2, draft.episodesProgress)
+    }
+
+    @Test
+    fun editorCompletionRemovingACatalogOnlyLinkPreservesLegacyStatus() = runBlocking {
+        val original = AnimeEntryEntity(animeName = "Legacy anime", status = Status.Dropped.id,
+            episodesProgress = 2, episodesTotal = 20, rewatches = 3)
+        val watched = ReferenceEntity(entryId = 0, note = "Watched season", anilistId = "41", orderIndex = 0,
+            progress = 8, total = 8, status = Status.Completed.id)
+        val catalog = ReferenceEntity(entryId = 0, note = "Catalog only", anilistId = "42", orderIndex = 1, total = 12)
+        var showsDropped = false
+        val (parent, seasons) = editAndReopenTrackingEntry(original, references = listOf(watched, catalog)) {
+            scrollTo("Remove Catalog only", description = true)
+            activateDescription("Remove Catalog only")
+            scrollTo("Status", direction = -1f)
+            showsDropped = hasVisibleText("Dropped")
+        }
+        val survivor = seasons.single()
+        assertEquals(watched.copy(id = survivor.id, entryId = parent.id), survivor)
+        assertEquals(Status.Dropped.id, parent.status, "Removing only the catalog row must not complete the parent on save")
+        assertEquals(original.copy(id = parent.id), parent)
+        assertTrue(showsDropped, "The editor must still show the legacy status after removal")
+    }
+
+    @Test
+    fun editorCompletionAddingACatalogOnlyLinkPreservesLegacyStatus() = runBlocking {
+        withAniListFixture { provider ->
+            provider.searchEpisodeCount.set(12)
+            val original = AnimeEntryEntity(animeName = "Legacy anime", status = Status.Dropped.id,
+                episodesProgress = 2, episodesTotal = 20, rewatches = 3)
+            val watched = ReferenceEntity(entryId = 0, note = "Watched season", anilistId = "41", orderIndex = 0,
+                progress = 8, total = 8, status = Status.Completed.id)
+            var showsDropped = false
+            val (parent, seasons) = editAndReopenTrackingEntry(original, references = listOf(watched), api = provider.api) {
+                scrollTo("Add season", description = true)
+                activateDescription("Add season")
+                click("From AniList…")
+                selectFixtureSeason()
+                scrollTo("Status", direction = -1f)
+                showsDropped = hasVisibleText("Dropped")
+            }
+            assertEquals(2, seasons.size)
+            assertEquals(watched.copy(id = seasons[0].id, entryId = parent.id), seasons[0])
+            assertEquals(ReferenceEntity(id = seasons[1].id, entryId = parent.id, note = "Fixture Season",
+                anilistId = "42", name = "Fixture Season", orderIndex = 1, total = 12), seasons[1])
+            assertEquals(Status.Dropped.id, parent.status, "Adding only a catalog row must not reopen the parent on save")
+            assertEquals(original.copy(id = parent.id), parent)
+            assertTrue(showsDropped, "The editor must still show the legacy status after addition")
+            assertEquals(1, provider.requests.get(), "Only the catalog search should contact the fixture")
+        }
+    }
+
+    @Test
+    fun editorCompletionReclassifiesAfterAnExistingLinkGainsOrLosesTracking() = runBlocking {
+        val original = AnimeEntryEntity(animeName = "Legacy anime", status = Status.Dropped.id,
+            episodesProgress = 2, episodesTotal = 20, rewatches = 3)
+        val watched = ReferenceEntity(entryId = 0, note = "Watched season", anilistId = "41", orderIndex = 1,
+            progress = 8, total = 8, status = Status.Completed.id)
+        for ((before, after) in listOf(null to 0, 0 to null)) {
+            val catalog = ReferenceEntity(entryId = 0, note = "Catalog link", anilistId = "42", orderIndex = 0,
+                progress = before, total = 12)
+            val (parent, seasons) = editAndReopenTrackingEntry(original, references = listOf(catalog, watched)) {
+                scrollTo("Watched")
+                assertEquals(before?.toString().orEmpty(), fieldText("Watched"))
+                setText("Watched", after?.toString().orEmpty())
+            }
+            assertEquals(2, seasons.size)
+            assertEquals(catalog.copy(id = seasons[0].id, entryId = parent.id, progress = after), seasons[0])
+            assertEquals(watched.copy(id = seasons[1].id, entryId = parent.id), seasons[1])
+            assertEquals(original.copy(id = parent.id, status = Status.Watching.id), parent,
+                "Editing Watched from $before to $after re-derives the parent, but the other row alone cannot complete it")
+        }
+    }
+
+    @Test
+    fun editorCompletionDoesNotReclassifyLegacySeasonStatusOnARename() {
+        val part = Reference(note = "Old season", alId = "42", progress = 8, total = 8, status = Status.Completed)
+        val entry = EntryData(title = "Original", status = Status.Paused, episodesProgress = 2, references = listOf(part))
+        withEditor(420, 440, fixture = entry) {
+            scrollTo("Updates when you edit season tracking")
+            assertTrue(hasVisibleText("Updates when you edit season tracking"))
+            scrollTo("Anime Name", direction = -1f)
+            setText("Anime Name", "Renamed")
+            activate("Save changes")
+            assertEquals(entry.copy(title = "Renamed"), saved)
+        }
+    }
+
+    @Test
+    fun editorCompletionTypingSeasonProgressThroughTheTotalDoesNotRewriteInput() = withEditor(560, 520, fixture = EntryData(
+        title = "Ongoing anime", references = listOf(Reference(note = "First", alId = "", total = 1)),
+    )) {
+        scrollTo("Watched")
+        focusField("Watched")
+        type("1")
+        assertTrue(hasText("Completed"), "Reaching the positive total completes the season immediately")
+        type("2")
+        assertEquals("12", fieldText("Watched"), "An automatic status change must not consume the second digit")
+        activate("Save changes")
+        assertEquals(Status.Completed, saved?.references?.single()?.status)
+        assertEquals(12, saved?.references?.single()?.progress)
+    }
+
+    @Test
+    fun editorCompletionLoweringSeasonProgressReopensThePart() = withEditor(560, 520, fixture = EntryData(
+        title = "Completed anime", status = Status.Completed,
+        references = listOf(Reference(note = "First", alId = "", progress = 12, total = 12, status = Status.Completed)),
+    )) {
+        scrollTo("Watched")
+        focusField("Watched")
+        press(Key.DirectionRight)
+        press(Key.DirectionRight)
+        press(Key.Backspace)
+        assertEquals("1", fieldText("Watched"))
+        assertTrue(hasText("In Progress"), "The season status should visibly reopen when progress is lowered")
+        activate("Save changes")
+        assertEquals(Status.Watching, saved?.references?.single()?.status)
+        assertEquals(Status.Watching, saved?.status)
+    }
+
+    @Test
+    fun editorCompletionEditingAStandaloneMangaTotalCanCompleteTheParent() = withEditor(520, 520, forManga = true, fixture = EntryData(
+        title = "Manga", type = EntryType.Manga, episodesProgress = 12, episodesTotal = 20, rewatches = 4,
+        references = listOf(Reference(note = "Metadata", alId = "42")),
+    )) {
+        scrollTo("Chs. Total")
+        setText("Chs. Total", "12")
+        activate("Save changes")
+        assertEquals(Status.Completed, saved?.status)
+        assertEquals(12, saved?.episodesProgress)
+        assertEquals(4, saved?.rewatches)
+        assertNull(saved?.references?.single()?.status)
+    }
+
+    @Test
+    fun editorCompletionTypingParentProgressThroughTheTotalDoesNotRewriteInput() = withEditor(560, 520, forManga = true, fixture = EntryData(
+        title = "Manga", type = EntryType.Manga, episodesProgress = 3, episodesTotal = 1, rewatches = 4,
+        references = listOf(Reference(note = "Metadata", alId = "42")),
+    )) {
+        scrollTo("Ch. Progress")
+        focusField("Ch. Progress")
+        press(Key.DirectionRight)
+        press(Key.Backspace)
+        assertEquals("", fieldText("Ch. Progress"), "A cleared tracking field must stay empty while the user types a replacement")
+        type("12")
+        assertEquals("12", fieldText("Ch. Progress"))
+        scrollTo("Status")
+        assertEquals("Completed", fieldText("Status"))
+        click("Status")
+        click("On Hold")
+        awaitMenuClosed("Planning")
+        activate("Save changes")
+        assertEquals(Status.Paused, saved?.status)
+        assertEquals(12, saved?.episodesProgress)
+        assertEquals(4, saved?.rewatches)
+        assertNull(saved?.references?.single()?.status)
+    }
+
+    @Test
+    fun editorCompletionKeepsMetadataOnlyAnimeStatusManual() {
+        val catalog = Reference(note = "Metadata", alId = "42")
+        withEditor(440, 520, fixture = EntryData(
+            title = "Standalone anime", episodesProgress = 2, episodesTotal = 6, references = listOf(catalog),
+        )) {
+            scrollTo("Status")
+            click("Status")
+            click("Completed")
+            awaitMenuClosed("Planning")
+            scrollTo("Ep. Progress", direction = -1f)
+            assertEquals("6", fieldText("Ep. Progress"))
+            activate("Save changes")
+            assertEquals(Status.Completed, saved?.status)
+            assertEquals(listOf(catalog), saved?.references)
+        }
+    }
+
+    @Test
+    fun editorCompletionDoesNotInferFromZeroButLetsTheUserFinishTheSeason() = withEditor(480, 520, fixture = EntryData(
+        title = "Unknown length", status = Status.Planning,
+        references = listOf(Reference(note = "First", alId = "", total = 0)),
+    )) {
+        scrollTo("Watched")
+        setText("Watched", "0")
+        assertFalse(hasText("Completed"))
+        scrollTo("Set status")
+        click("Set status")
+        click("Completed")
+        awaitMenuClosed("Unset")
+        activate("Save changes")
+        assertEquals(Status.Completed, saved?.status)
+        val season = assertNotNull(saved).references.single()
+        assertEquals(Status.Completed, season.status)
+        assertEquals(0, season.progress)
+    }
+
+    @Test
+    fun editorCompletionSavesLatestStatusBeforeTheNextComposeFrame() = withEditor(560, 520, fixture = EntryData(
+        title = "Grouped anime", references = listOf(Reference(note = "First", alId = "", total = 12)),
+    )) {
+        scrollTo("Watched")
+        setText("Watched", "12", renderAfter = false)
+        click("Save changes")
+        val draft = assertNotNull(saved)
+        assertEquals(Status.Completed, draft.references.single().status)
+        assertEquals(Status.Completed, draft.status, "Save must read the same draft for overall and season status")
+    }
+
+    @Test
+    fun editorCompletionPersistsTheExactSeasonThroughTheGuardedSave() = withAniListFixture { provider ->
+        val directory = Files.createTempDirectory("editor-completion-").toFile()
+        val path = directory.resolve("library.db").absolutePath
+        try {
+            val parent = AnimeEntryEntity(animeName = "Grouped anime", status = Status.Watching.id,
+                episodesProgress = 2, episodesTotal = 50, rewatches = 6)
+            val seed = runBlocking {
+                withDatabase(path) { db ->
+                    assertNotNull(db.saveEditorEntry(parent, emptyList(), listOf(
+                        ReferenceEntity(entryId = 0, note = "Season", anilistId = "42", name = "Untouched catalog link",
+                            orderIndex = 0, isPriority = true, progress = 13, total = 12, status = Status.Completed.id),
+                        ReferenceEntity(entryId = 0, note = "Season", anilistId = "", orderIndex = 1, progress = 4, total = 8),
+                    ), expectedRevision = null))
+                }
+            }
+            val entry = EntryData(title = parent.animeName, releaseYear = parent.releaseYear,
+                releasingEvery = ReleaseSchedule.Irregular, status = Status.Watching,
+                episodesProgress = parent.episodesProgress, episodesTotal = parent.episodesTotal, rewatches = parent.rewatches,
+                references = seed.references.map { it.toReference() }, trackingRevision = seed.revision)
+            withEditor(420, 480, fixture = entry, api = provider.api, databasePath = path) {
+                scrollTo("Set status")
+                click("Set status")
+                click("Completed")
+                awaitMenuClosed("Unset")
+                activate("Save changes")
+                val model = AnimeViewModel()
+                val writer = AnimeViewModel::class.java.getDeclaredField("database").run {
+                    isAccessible = true
+                    get(model) as AppDatabase
+                }
+                val result = CompletableDeferred<EditorSaveResult>()
+                try {
+                    model.upsertAnimeEntry(seed.id, assertNotNull(saved).copy(trackingRevision = seed.revision)) {
+                        result.complete(it)
+                    }
+                    assertEquals(EditorSaveResult.Saved, runBlocking { kotlinx.coroutines.withTimeout(5_000) { result.await() } })
+                } finally {
+                    model.viewModelScope.cancel()
+                    writer.close()
+                    EntriesController.clearAllEntries()
+                }
+            }
+            val reopened = runBlocking {
+                withDatabase(path) { db ->
+                    val stored = db.getDao().getAll().single()
+                    assertEquals(parent.copy(id = seed.id, status = Status.Completed.id), stored)
+                    val parts = db.referenceDao().getByEntryId(seed.id)
+                    assertEquals(listOf(seed.references[0], seed.references[1].copy(progress = 8, status = Status.Completed.id)), parts)
+                    entry.copy(status = assertNotNull(Status.fromId(stored.status)), references = parts.map { it.toReference() })
+                }
+            }
+            withEditor(600, 620, fixture = reopened, api = provider.api) {
+                scrollTo("Set by season tracking")
+                assertLabelFits("Set by season tracking")
+                assertFalse(isActionEnabled("Status"))
+                activate("Cancel")
+                assertNull(saved)
+            }
+            assertEquals(0, provider.requests.get(), "Completion and Save are local operations")
+        } finally {
+            directory.deleteRecursively()
+        }
     }
 
     @Test
@@ -1011,6 +1638,49 @@ class EditEntryPopupLayoutTest {
         }
     }
 
+    private suspend fun editAndReopenTrackingEntry(
+        parent: AnimeEntryEntity,
+        references: List<ReferenceEntity> = emptyList(),
+        api: ApiHandler? = null,
+        edit: suspend Editor.() -> Unit,
+    ): Pair<AnimeEntryEntity, List<ReferenceEntity>> {
+        val directory = Files.createTempDirectory("editor-tracking-").toFile()
+        val path = directory.resolve("library.db").absolutePath
+        try {
+            val seed = withDatabase(path) { db ->
+                assertNotNull(db.saveEditorEntry(parent, emptyList(), references, expectedRevision = null))
+            }
+            val entry = EntryData(title = parent.animeName, releaseYear = parent.releaseYear,
+                status = assertNotNull(Status.fromId(parent.status)), episodesProgress = parent.episodesProgress,
+                episodesTotal = parent.episodesTotal, rewatches = parent.rewatches,
+                references = seed.references.map { it.toReference() }, trackingRevision = seed.revision)
+            withEditor(680, 730, fixture = entry, api = api, databasePath = path) {
+                edit()
+                activate("Save changes")
+                val draft = assertNotNull(saved)
+                val model = AnimeViewModel()
+                val writer = AnimeViewModel::class.java.getDeclaredField("database").run {
+                    isAccessible = true
+                    get(model) as AppDatabase
+                }
+                try {
+                    val result = CompletableDeferred<EditorSaveResult>()
+                    model.upsertAnimeEntry(seed.id, draft.copy(trackingRevision = seed.revision)) { result.complete(it) }
+                    assertEquals(EditorSaveResult.Saved, kotlinx.coroutines.withTimeout(5_000) { result.await() })
+                } finally {
+                    model.viewModelScope.cancel()
+                    writer.close()
+                    EntriesController.clearAllEntries()
+                }
+            }
+            return withDatabase(path) { db ->
+                db.getDao().getAll().single() to db.referenceDao().getByEntryId(seed.id)
+            }
+        } finally {
+            directory.deleteRecursively()
+        }
+    }
+
     private class AniListFixture : AutoCloseable {
         val failMetadata = AtomicBoolean(true)
         val mediaById = AtomicReference<Map<Int, String>>(emptyMap())
@@ -1090,10 +1760,14 @@ class EditEntryPopupLayoutTest {
         quickAddTitle: String? = null,
         fontScale: Float = 1f,
         ratingSettings: Settings = Settings(),
+        databasePath: String? = null,
         test: Editor.() -> T,
     ): T {
         FileKit.init(appId = "AniBeaver-EditEntryPopupLayoutTest")
-        startKoin { modules(module { api?.let { handler -> single<ApiHandler> { handler } } }) }
+        startKoin { modules(module {
+            api?.let { handler -> single<ApiHandler> { handler } }
+            databasePath?.let { path -> single<RoomDatabase.Builder<AppDatabase>> { Room.databaseBuilder<AppDatabase>(path) } }
+        }) }
         try {
             return Editor(width, height, forManga, chooseArtwork, fixture, quickAddTitle, fontScale, ratingSettings).use(test)
         } finally {
@@ -1327,10 +2001,25 @@ class EditEntryPopupLayoutTest {
             render()
         }
 
-        fun setText(label: String, value: String) {
+        suspend fun selectFixtureSeason() {
+            awaitText("Search AniList for anime")
+            setSearchText("Fixture")
+            awaitText("Fixture Season")
+            pressEnter()
+            awaitText("AniList metadata")
+        }
+
+        fun selectFieldText(label: String) {
+            focusField(label)
+            val field = editable(label)
+            assertTrue(field.config[SemanticsActions.SetSelection].action!!.invoke(0, fieldText(label).length, false))
+            render()
+        }
+
+        fun setText(label: String, value: String, renderAfter: Boolean = true) {
             val field = nodes(merged = true).first { it.hasText(label) && it.config.contains(SemanticsActions.SetText) && it.visible() }
             assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
-            render()
+            if (renderAfter) render()
         }
 
         override fun close() {

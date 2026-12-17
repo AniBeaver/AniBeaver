@@ -33,7 +33,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.*
 import org.anibeaver.anibeaver.core.datastructures.*
+import org.anibeaver.anibeaver.ui.CountTracking
+import org.anibeaver.anibeaver.ui.CountTrackingEdit
 import org.anibeaver.anibeaver.ui.ImageInput
+import org.anibeaver.anibeaver.ui.completedTrackingProgress
 import org.anibeaver.anibeaver.ui.components.basic.FloatPicker
 import org.anibeaver.anibeaver.ui.components.basic.IntPicker
 import org.anibeaver.anibeaver.ui.components.basic.SimpleDropdown
@@ -41,6 +44,8 @@ import org.anibeaver.anibeaver.ui.components.basic.YearPicker
 import org.anibeaver.anibeaver.ui.components.references.EntryReferences
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.tag_chips.TagChipInput
+import org.anibeaver.anibeaver.ui.seasonDerivedStatus
+import org.anibeaver.anibeaver.ui.seasonTrackingChanged
 
 private fun EntryData?.personalTagIds() = (this?.genreIds.orEmpty() + this?.tagIds.orEmpty()).distinct()
 
@@ -96,10 +101,12 @@ fun EditEntryPopup(
     var description by remember(show) { mutableStateOf(initialValues?.description ?: "") }
     // Keep the tier editor's -1 "No rating" value intact when applying unrelated metadata.
     var rating by remember(show) { mutableStateOf<Float?>(initialValues?.rating?.takeIf { it != 0f }) }
-    var status by remember(show) { mutableStateOf(initialValues?.status ?: Status.Planning) }
-    var statusHasBeenChanged by remember(show) { mutableStateOf(initialValues?.status != null && initialValues.status != Status.Planning) }
+    var manualStatus by remember(show) { mutableStateOf(initialValues?.status ?: Status.Planning) }
+    val entryCountEdit = remember(show) { CountTrackingEdit() }
+    var statusWasSelected by remember(show) { mutableStateOf(false) }
     var releasingEvery by remember(show) { mutableStateOf(initialDraft.releasingEvery) }
     var references by remember(show) { mutableStateOf(initialReferences) }
+    var seasonTrackingBaseline by remember(show) { mutableStateOf(initialReferences) }
     var personalTagInput by remember(show) { mutableStateOf("") }
     var creditTagInput by remember(show) { mutableStateOf("") }
     val creditTagType = if (forManga) TagType.AUTHOR else TagType.STUDIO
@@ -118,12 +125,42 @@ fun EditEntryPopup(
         if (show && startInMetadata && canEdit()) showAutofillPopup = true
     }
 
+    fun currentStatus() = seasonDerivedStatus(references, forManga)?.takeIf {
+        // Derive from the live draft only while it differs in tracking, not for an untouched legacy entry.
+        seasonTrackingChanged(seasonTrackingBaseline, references)
+    } ?: manualStatus
+
     fun currentDraft() = initialDraft.copy(
         title = animeName, releaseYear = releaseYear, studioIds = studioIds, authorIds = authorIds,
-        genreIds = genreIds, description = description, rating = rating ?: 0f, status = status,
+        genreIds = genreIds, description = description, rating = rating ?: 0f, status = currentStatus(),
         releasingEvery = releasingEvery, references = references, coverArt = coverArt, bannerArt = bannerArt,
         episodesTotal = episodesTotal, episodesProgress = episodesProgress, rewatches = rewatches,
     )
+
+    val derivedSeasonStatus = seasonDerivedStatus(references, forManga)
+    val status = currentStatus()
+
+    fun updateSeasonTracking(update: (List<Reference>) -> List<Reference>) {
+        references = update(references)
+    }
+
+    fun editEntryCounts(progress: Int = episodesProgress, total: Int = episodesTotal) {
+        if (progress == episodesProgress && total == episodesTotal) return
+        val before = CountTracking(episodesProgress, episodesTotal, manualStatus)
+        episodesProgress = progress
+        episodesTotal = total
+        if (seasonDerivedStatus(references, forManga) == null) {
+            manualStatus = entryCountEdit.update(before, progress, total) ?: manualStatus
+        } else {
+            entryCountEdit.reset()
+        }
+    }
+
+    fun stepEntryCounts(progress: Int = episodesProgress, total: Int = episodesTotal) {
+        entryCountEdit.reset()
+        editEntryCounts(progress, total)
+        entryCountEdit.reset()
+    }
 
     val titleRequester = remember { FocusRequester() }
     val personalTagsRequester = remember { FocusRequester() }
@@ -163,7 +200,17 @@ fun EditEntryPopup(
         if (selection.episodes != null && selection.episodes >= episodesProgress) {
             episodesTotal = selection.episodes
         }
-        references = references.applyLinkedPartTotals(selection.partTotals)
+        val withCatalogTotals = references.applyLinkedPartTotals(selection.partTotals)
+        if (!forManga && withCatalogTotals != references) {
+            val before = references.associateBy(Reference::editorKey)
+            val after = withCatalogTotals.associateBy(Reference::editorKey)
+            // A catalog suggestion does not turn an otherwise unchanged tracking field into a local edit.
+            seasonTrackingBaseline = seasonTrackingBaseline.map { row ->
+                val updated = after[row.editorKey]
+                if (updated != null && before[row.editorKey]?.total == row.total) row.copy(total = updated.total) else row
+            }
+        }
+        references = withCatalogTotals
 
         try {
             if (selection.cover != null && selection.cover.isNotBlank()) {
@@ -272,7 +319,7 @@ fun EditEntryPopup(
                     if (artworkPending || !canEdit() || saveConflict || confirmingDiscard || animeName.isNullOrBlank()) return@Button
                     onConfirm(currentDraft())
                 },
-                enabled = !animeName.isNullOrBlank() && !saving && !saveConflict && !artworkPending
+                enabled = !animeName.isNullOrBlank() && !saving && !saveConflict && !artworkPending && !confirmingDiscard
             ) {
                 Text(if (saving) "Saving…" else if (initialValues == null) "Create entry" else "Save changes")
             }
@@ -401,7 +448,6 @@ fun EditEntryPopup(
                             }
                         }
                     }
-                    //TODO: add smart interactions: e.g setting to Completed should set episode progress to episode count - or maybe not, because of potential rewatches). So maybe not after all.
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         itemVerticalAlignment = Alignment.CenterVertically,
@@ -410,33 +456,24 @@ fun EditEntryPopup(
                     ) {
                         IntPicker(
                             value = episodesProgress,
-                            onValueChange = { newProgress ->
-                                episodesProgress = newProgress
-                                if (episodesTotal > 0 && newProgress >= episodesTotal && status != Status.Completed) {
-                                    status = Status.Completed
-                                    statusHasBeenChanged = true
-                                }
-                            },
-                            onIncrement = {
-                                val newProgress = episodesProgress + 1
-                                episodesProgress = newProgress
-                                if (episodesTotal > 0 && newProgress >= episodesTotal && status != Status.Completed) {
-                                    status = Status.Completed
-                                    statusHasBeenChanged = true
-                                }
-                            },
-                            onDecrement = { episodesProgress = (episodesProgress - 1).coerceAtLeast(0) },
+                            onValueChange = { editEntryCounts(progress = it) },
+                            onIncrement = { if (episodesProgress < Int.MAX_VALUE) stepEntryCounts(progress = episodesProgress + 1) },
+                            onDecrement = { if (episodesProgress > 0) stepEntryCounts(progress = episodesProgress - 1) },
                             label = if (forManga) "Ch. Progress" else "Ep. Progress",
+                            preserveEmptyInput = true,
+                            onInputBlur = entryCountEdit::reset,
                             enabled = editable,
                             canEdit = ::canEdit,
                             modifier = Modifier.widthIn(min = progressPickerWidth).weight(1f)
                         )
                         IntPicker(
                             value = episodesTotal,
-                            onValueChange = { episodesTotal = it },
-                            onIncrement = { episodesTotal += 1 },
-                            onDecrement = { episodesTotal = (episodesTotal - 1).coerceAtLeast(0) },
+                            onValueChange = { editEntryCounts(total = it) },
+                            onIncrement = { if (episodesTotal < Int.MAX_VALUE) stepEntryCounts(total = episodesTotal + 1) },
+                            onDecrement = { if (episodesTotal > 0) stepEntryCounts(total = episodesTotal - 1) },
                             label = if (forManga) "Chs. Total" else "Eps Total",
+                            preserveEmptyInput = true,
+                            onInputBlur = entryCountEdit::reset,
                             enabled = editable,
                             canEdit = ::canEdit,
                             modifier = Modifier.widthIn(min = progressPickerWidth).weight(1f)
@@ -457,23 +494,40 @@ fun EditEntryPopup(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SimpleDropdown(
-                            options = Status.entries.toList(),
-                            selectedOption = status,
-                            onOptionSelected = { newStatus ->
-                                status = newStatus
-                                statusHasBeenChanged = true
-                                if (newStatus == Status.Completed && episodesTotal > 0 && episodesProgress < episodesTotal) {
-                                    episodesProgress = episodesTotal
-                                }
-                            },
-                            label = "Status",
-                            modifier = Modifier.widthIn(min = 152.dp).weight(1f).focusRequester(statusRequester)
-                                .focusProperties { next = releasingEveryRequester },
-                            highlightIfEmpty = !statusHasBeenChanged,
-                            enabled = editable,
-                            canEdit = ::canEdit,
-                        )
+                        val statusModifier = Modifier.widthIn(min = 152.dp).weight(1f).focusRequester(statusRequester)
+                            .focusProperties { next = releasingEveryRequester }
+                        if (derivedSeasonStatus == null) {
+                            SimpleDropdown(
+                                options = Status.entries.toList(),
+                                selectedOption = status,
+                                onOptionSelected = { newStatus ->
+                                    if (seasonDerivedStatus(references, forManga) == null) {
+                                        manualStatus = newStatus
+                                        entryCountEdit.reset()
+                                        statusWasSelected = true
+                                        if (newStatus == Status.Completed) {
+                                            episodesProgress = completedTrackingProgress(episodesProgress, episodesTotal) ?: episodesProgress
+                                        }
+                                    }
+                                },
+                                label = "Status",
+                                modifier = statusModifier,
+                                highlightIfEmpty = !statusWasSelected && status == Status.Planning,
+                                enabled = editable,
+                                canEdit = ::canEdit,
+                            )
+                        } else {
+                            Column(Modifier.widthIn(min = 152.dp).weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text("Status", style = MaterialTheme.typography.labelMedium)
+                                Text(status.displayName, style = MaterialTheme.typography.bodyLarge)
+                                Text(
+                                    if (status == derivedSeasonStatus) "Set by season tracking" else "Updates when you edit season tracking",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+
                         SimpleDropdown(
                             options = ReleaseSchedule.entries.toList(),
                             selectedOption = releasingEvery,
@@ -500,7 +554,7 @@ fun EditEntryPopup(
                         canEdit = ::canEdit,
                         metadataEnabled = !artworkPending && editable,
                         onChooseMetadata = { if (!artworkPending && canEdit()) showAutofillPopup = true },
-                    ) { update -> if (canEdit()) references = update(references) }
+                    ) { update -> if (canEdit()) updateSeasonTracking(update) }
 
                     NewTagPopup(
                         show = showNewTagPopup && editable,
