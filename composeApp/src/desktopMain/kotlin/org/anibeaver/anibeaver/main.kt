@@ -34,6 +34,7 @@ fun main() {
 
 @OptIn(ExperimentalMaterial3WindowSizeClassApi::class)
 private fun runDesktopApplication() {
+    configureDesktopWindowGeometry()
     val contentScale = configureDesktopUiScale()
 
     startKoin {

@@ -39,6 +39,8 @@ If the interface is too small or too large, set `ANIBEAVER_UI_SCALE` from `0.5` 
 
 Without an app override, AniBeaver uses the focused monitor's scale at startup on Hyprland when `xwayland:force_zero_scaling` is enabled and `hyprctl` can report the scale. Otherwise it leaves the default unchanged. `QT_SCALE_FACTOR` is not used.
 
+On Hyprland, AniBeaver also corrects XWayland window sizing when the optional `xprop` utility confirms that Hyprland manages the app's X display. This is separate from UI scaling and does not change compositor settings or replace an existing `_JAVA_AWT_WM_NONREPARENTING` setting.
+
 ## Roadmap
 
 You can view our detailed roadmap and feature progress on our [GitHub Project Board](https://github.com/AniBeaver/AniBeaver/projects).
