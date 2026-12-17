@@ -67,6 +67,21 @@ jobs:
         shell: cmd
         run: gradlew.bat --no-daemon :composeApp:desktopTest :composeApp:packageDistributionForCurrentOS
 
+      - name: Require OpenGL startup in the Linux app image
+        if: runner.os == 'Linux'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          PYTHONDONTWRITEBYTECODE=1 python3 -m unittest discover -v -s .github/scripts -p 'test_smoke_linux_opengl.py'
+          packages=(xvfb xauth x11-utils libgl1-mesa-dri libglx-mesa0)
+          if ! dpkg-query -W -f='${Status}\n' "${packages[@]}" | awk '$0 != "install ok installed" { bad = 1 } END { exit bad }'; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
+          xvfb-run -a -e /dev/stderr -s '-screen 0 1024x768x24 +extension GLX -noreset -nolisten tcp' \
+            python3 .github/scripts/smoke-linux-opengl.py \
+            composeApp/build/compose/binaries/main/app/AniBeaver/bin/AniBeaver
+
       - name: Archive the runnable bundle
         if: runner.os != 'Windows'
         shell: pwsh

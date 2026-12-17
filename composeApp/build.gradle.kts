@@ -1,3 +1,4 @@
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import org.jetbrains.kotlin.gradle.ExperimentalKotlinGradlePluginApi
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
@@ -133,7 +134,21 @@ android {
     }
 }
 
+abstract class SkikoRuntimeAlignment : ComponentMetadataRule {
+    override fun execute(context: ComponentMetadataContext) = with(context.details) {
+        if (id.group == "org.jetbrains.skiko" &&
+            (id.name == "skiko-awt" || id.name.startsWith("skiko-awt-runtime-"))
+        ) {
+            belongsTo("org.jetbrains.skiko:skiko-awt-alignment:${id.version}")
+        }
+    }
+}
+
 dependencies {
+    // Compose selects the platform artifact; transitive UI updates can independently
+    // select a newer skiko-awt. Keep their JNI ABI aligned without pinning either version.
+    components.all<SkikoRuntimeAlignment>()
+
     debugImplementation(compose.uiTooling)
 
     add("kspAndroid", libs.androidx.room.compiler)
@@ -142,6 +157,33 @@ dependencies {
 
 room {
     schemaDirectory("$projectDir/schemas")
+}
+
+val desktopSkikoArtifacts = configurations.named("desktopRuntimeClasspath").get().incoming.artifactView {
+    componentFilter { it is ModuleComponentIdentifier && it.group == "org.jetbrains.skiko" }
+}.artifacts.resolvedArtifacts.map { artifacts ->
+    artifacts.map { it.id.componentIdentifier as ModuleComponentIdentifier }
+        .associate { it.module to it.version }
+}
+
+val verifyDesktopSkikoRuntime by tasks.registering {
+    group = "verification"
+    description = "Checks that the desktop Skiko JVM and platform-native artifacts have the same version."
+    inputs.property("skikoArtifacts", desktopSkikoArtifacts)
+    doLast {
+        @Suppress("UNCHECKED_CAST")
+        val skiko = inputs.properties.getValue("skikoArtifacts") as Map<String, String>
+        val awt = skiko["skiko-awt"]
+        val native = skiko.filterKeys { it.startsWith("skiko-awt-runtime-") }
+        check(awt != null && native.size == 1 && native.values.single() == awt) {
+            "Expected one Skiko platform runtime matching skiko-awt on desktopRuntimeClasspath; found $skiko"
+        }
+        logger.lifecycle("Verified Skiko desktop runtime: skiko-awt:$awt and $native")
+    }
+}
+
+tasks.matching { it.name == "desktopTest" || it.name == "checkRuntime" }.configureEach {
+    dependsOn(verifyDesktopSkikoRuntime)
 }
 
 compose.desktop {
