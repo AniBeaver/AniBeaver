@@ -325,6 +325,21 @@ internal class PaletteScene(width: Int, height: Int) : AutoCloseable {
         assertTrue(nodes().any { it.hasText(label) && it.boundsInRoot.width > 0 && it.boundsInRoot.height > 0 }, "Missing $label")
     }
 
+    fun assertTextAtEndOfScroll(label: String) {
+        val text = owners.last().getAllSemanticsNodes(mergingEnabled = false)
+            .singleOrNull { it.hasText(label) } ?: throw AssertionError("Missing $label")
+        if (text.boundsInRoot.isEmpty) {
+            val scroll = generateSequence(text.parent) { it.parent }.firstOrNull {
+                it.config.contains(SemanticsActions.ScrollBy) &&
+                    it.config.contains(SemanticsProperties.VerticalScrollAxisRange)
+            } ?: throw AssertionError("No vertical scroll ancestor for $label")
+            val range = scroll.config[SemanticsProperties.VerticalScrollAxisRange]
+            assertTrue(scroll.config[SemanticsActions.ScrollBy].action!!.invoke(0f, range.maxValue() - range.value()))
+            finishNavigationTransition()
+        }
+        assertText(label)
+    }
+
     fun awaitText(label: String) {
         val deadline = System.nanoTime() + 5_000_000_000L
         val loop = Toolkit.getDefaultToolkit().systemEventQueue.createSecondaryLoop()

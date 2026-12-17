@@ -64,7 +64,8 @@ class LibraryToolbarNavigationTest {
                     clickVisibleSidebarAction("Manga")
                     finishNavigationTransition()
                 }
-                assertText("No $media in your library yet.")
+                // At 240 dp, font metrics can wrap the toolbar above the empty-state text.
+                assertTextAtEndOfScroll("No $media in your library yet.")
                 assertNoText("Add $media")
                 assertNoText("Add from AniList")
 
