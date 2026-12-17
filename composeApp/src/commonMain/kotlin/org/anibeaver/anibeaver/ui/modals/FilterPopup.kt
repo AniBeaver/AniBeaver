@@ -1,12 +1,11 @@
 package org.anibeaver.anibeaver.ui.modals
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.relocation.BringIntoViewRequester
-import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -18,6 +17,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -29,10 +31,16 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.ui.components.parseHexColor
+import kotlin.math.roundToInt
 
 val defaultFilterData = FilterData()
 
@@ -61,10 +69,9 @@ fun FilterPopup(
     }
     var tagsTab by remember { mutableStateOf(false) }
     var tagQuery by remember { mutableStateOf("") }
-    val generalScroll = rememberScrollState()
     val scope = rememberCoroutineScope()
-    val ratingFocus = remember { BoundsFocus() }
-    val yearFocus = remember { BoundsFocus() }
+    val generalScroll = rememberScrollState()
+    val general = remember(scope, generalScroll) { GeneralFilterNavigation(scope, generalScroll) }
     val yearsResult = years.validate("year", "Enter a year from 1 to 9999.", ::parseFilterYear)
     val ratingsResult = ratings.validate("rating", "Enter a finite, non-negative rating.", ::parseFilterRating)
     val invalidBounds = yearsResult.error != null || ratingsResult.error != null
@@ -72,7 +79,11 @@ fun FilterPopup(
     val unavailableTags = filter.hasUnavailableTags(tagTypes, entryType)
     val valid = !invalidBounds && !unavailableTags
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    val dismiss = {
+        general.cancel()
+        onDismiss()
+    }
+    Dialog(onDismissRequest = dismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(
             modifier = Modifier.padding(8.dp).widthIn(max = 660.dp).heightIn(max = 640.dp).fillMaxSize()
                 .semantics { paneTitle = "Filter Entries" },
@@ -96,13 +107,16 @@ fun FilterPopup(
                             selected = !tagsTab,
                             onClick = {
                                 tagsTab = false
-                                if (invalidBounds) scope.launch { generalScroll.scrollTo(0) }
+                                if (invalidBounds) general.returnToErrors()
                             },
                             text = { FilterTabLabel("General", invalidBounds) },
                         )
                         Tab(
                             selected = tagsTab,
-                            onClick = { tagsTab = true },
+                            onClick = {
+                                general.cancel()
+                                tagsTab = true
+                            },
                             text = { FilterTabLabel("Tags", unavailableTags) },
                         )
                     }
@@ -124,17 +138,20 @@ fun FilterPopup(
                             onMode = { filter = filter.copy(tagMatchMode = it) },
                         )
                     } else {
+                        val ratingFocus = remember { BoundsFocus() }
+                        val yearFocus = remember { BoundsFocus() }
                         Column(
-                            Modifier.weight(1f).fillMaxWidth().verticalScroll(generalScroll).padding(16.dp),
+                            Modifier.weight(1f).fillMaxWidth().onGloballyPositioned { general.viewport = it }
+                                .verticalScroll(generalScroll).padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(16.dp),
                         ) {
                             if (invalidBounds) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                if (ratingsResult.error != null) TextButton(onClick = { scope.launch { ratingFocus.fix(ratingsResult) } }) {
-                                    Text("Fix rating")
-                                }
-                                if (yearsResult.error != null) TextButton(onClick = { scope.launch { yearFocus.fix(yearsResult) } }) {
-                                    Text("Fix year")
-                                }
+                                if (ratingsResult.error != null) TextButton(onClick = {
+                                    general.correct(ratingFocus.invalidField(ratingsResult))
+                                }) { Text("Fix rating") }
+                                if (yearsResult.error != null) TextButton(onClick = {
+                                    general.correct(yearFocus.invalidField(yearsResult))
+                                }) { Text("Fix year") }
                             }
                             MultiChoiceFilters("Status", Status.entries, filter.selectedStatus) { filter = filter.copy(selectedStatus = it) }
                             BoundsFields(
@@ -167,23 +184,27 @@ fun FilterPopup(
                         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
                     ) {
                         TextButton(contentPadding = buttonPadding, onClick = {
+                            general.cancel()
                             filter = defaultFilterData
                             ratings = FilterBounds()
                             years = FilterBounds()
                             tagQuery = ""
                         }) { Text("Reset") }
-                        OutlinedButton(onClick = onDismiss, contentPadding = buttonPadding) { Text("Cancel") }
+                        OutlinedButton(onClick = dismiss, contentPadding = buttonPadding) { Text("Cancel") }
                         Button(
                             enabled = valid,
                             contentPadding = buttonPadding,
                             onClick = {
-                                if (valid) onConfirm(
-                                    filter.copy(
-                                        minYear = yearsResult.minimum?.toString(), maxYear = yearsResult.maximum?.toString(),
-                                        minRating = ratingsResult.minimum, maxRating = ratingsResult.maximum,
-                                        selectedTagIds = selectedTagIds,
-                                    ),
-                                )
+                                if (valid) {
+                                    general.cancel()
+                                    onConfirm(
+                                        filter.copy(
+                                            minYear = yearsResult.minimum?.toString(), maxYear = yearsResult.maximum?.toString(),
+                                            minRating = ratingsResult.minimum, maxRating = ratingsResult.maximum,
+                                            selectedTagIds = selectedTagIds,
+                                        ),
+                                    )
+                                }
                             },
                         ) { Text("Apply filters") }
                     }
@@ -250,18 +271,89 @@ private class BoundsFocus {
     val minimum = BoundFieldTarget()
     val maximum = BoundFieldTarget()
 
-    suspend fun fix(validation: BoundsResult<*>) {
-        val target = if (validation.minimumInvalid) minimum else maximum
-        target.reveal.bringIntoView()
-        target.focus.requestFocus()
+    fun invalidField(validation: BoundsResult<*>) = if (validation.minimumInvalid) minimum else maximum
+}
+
+private class GeneralFilterNavigation(private val scope: CoroutineScope, val scroll: ScrollState) {
+    var viewport: LayoutCoordinates? = null
+    private var job: Job? = null
+
+    fun returnToErrors() = launchLatest { scroll.scrollTo(0) }
+    fun correct(target: BoundFieldTarget) = launchLatest { target.focusAndReveal(this) }
+
+    fun cancel() {
+        job?.cancel()
+        job = null
+    }
+
+    private fun launchLatest(action: suspend () -> Unit) {
+        cancel()
+        job = scope.launch { action() }
+    }
+}
+
+private data class BoundPlacement(val top: Float, val contentTop: Float, val height: Int, val viewportHeight: Int) {
+    val placedScroll get() = (contentTop - top).roundToInt()
+    val visible get() = viewportHeight > 0 &&
+        minOf(top + height, viewportHeight.toFloat()) - maxOf(top, 0f) >= minOf(height, viewportHeight)
+
+    fun centeredScroll(maxScroll: Int): Int {
+        val inset = (viewportHeight - height) / 2f
+        return (contentTop - inset).roundToInt().coerceIn(0, maxScroll)
     }
 }
 
 private class BoundFieldTarget {
-    val focus = FocusRequester()
-    val reveal = BringIntoViewRequester()
+    private val focus = FocusRequester()
+    private var coordinates: LayoutCoordinates? = null
+    private val placements = Channel<Unit>(Channel.CONFLATED)
 
-    fun attach(modifier: Modifier): Modifier = modifier.focusRequester(focus).bringIntoViewRequester(reveal)
+    fun attach(modifier: Modifier): Modifier =
+        modifier.focusRequester(focus).onGloballyPositioned {
+            coordinates = it
+            placements.trySend(Unit)
+        }
+
+    private fun placementIn(viewport: LayoutCoordinates?): BoundPlacement? {
+        val field = coordinates?.takeIf { it.isAttached } ?: return null
+        if (viewport?.isAttached != true) return null
+        val top = viewport.localPositionOf(field, Offset.Zero).y
+        val contentTop = viewport.localPositionOf(field, Offset.Zero, includeMotionFrameOfReference = false).y
+        return BoundPlacement(top, contentTop, field.size.height, viewport.size.height)
+    }
+
+    suspend fun focusAndReveal(general: GeneralFilterNavigation) {
+        val scroll = general.scroll
+        val before = placementIn(general.viewport) ?: return
+        if (before.viewportHeight == 0) return
+        var destination = before.centeredScroll(scroll.maxValue)
+        while (true) {
+            scroll.scrollTo(destination)
+            // ScrollState can change before placement, and a resize can clamp its target.
+            val placed = awaitPlacement(general, destination) ?: return
+            currentCoroutineContext().ensureActive()
+            if (placed.visible) {
+                focus.requestFocus()
+                return
+            }
+            // Layout may have changed since Fix was clicked. Recalculate from the placed
+            // viewport, but never spin if the current layout cannot expose more of the field.
+            if (placed.viewportHeight == 0) return
+            destination = placed.centeredScroll(scroll.maxValue)
+            if (destination == placed.placedScroll) return
+        }
+    }
+
+    private suspend fun awaitPlacement(general: GeneralFilterNavigation, destination: Int): BoundPlacement? {
+        val scroll = general.scroll
+        while (true) {
+            val target = destination.coerceAtMost(scroll.maxValue)
+            if (scroll.value != target) return null // Another scroll displaced this correction.
+            val placed = placementIn(general.viewport) ?: return null
+            if (placed.placedScroll == target) return placed
+            placements.receive()
+        }
+    }
 }
 
 @Composable

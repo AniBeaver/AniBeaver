@@ -31,6 +31,8 @@ import org.jetbrains.skia.Surface
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
+import java.awt.Canvas
+import java.awt.event.KeyEvent as AwtKeyEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -155,7 +157,9 @@ internal class LibraryScene(
         render()
     }
 
-    fun render(frames: Int = 5) = repeat(frames) { time += 16_000_000L; scene.render(surface.canvas.asComposeCanvas(), time) }
+    var frameStepNanos = 16_000_000L
+
+    fun render(frames: Int = 5) = repeat(frames) { time += frameStepNanos; scene.render(surface.canvas.asComposeCanvas(), time) }
 
     fun resize(width: Int, height: Int) {
         scene.size = IntSize(width, height)
@@ -198,10 +202,19 @@ internal class LibraryScene(
         render()
     }
 
-    fun press(key: Key) {
+    fun press(key: Key, frames: Int = 5) {
         scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
         scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
-        render()
+        render(frames)
+    }
+
+    fun typeIntoFocusedField(text: String) {
+        val keyboardSource = Canvas()
+        for (char in text) {
+            val event = AwtKeyEvent(keyboardSource, AwtKeyEvent.KEY_TYPED, time, 0, AwtKeyEvent.VK_UNDEFINED, char)
+            scene.sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.Unknown, char.code, nativeEvent = event))
+            render()
+        }
     }
 
     fun click(label: String) {

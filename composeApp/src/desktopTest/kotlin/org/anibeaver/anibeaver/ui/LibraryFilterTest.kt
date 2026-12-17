@@ -110,26 +110,151 @@ class LibraryFilterTest {
     }
 
     @Test
-    fun invalidRatingAndYearAreReachableFromTheTagsTab() = withTaggedLibrary(360, 620, 1.3f) {
+    fun invalidRatingAndYearAreReachableFromTheTagsTab() = verifyCorrectionJourney(240, 1.3f, 17_000_000L)
+
+    @Test
+    fun correctionJourneySurvivesNeighboringViewportAndFrameCadences() {
+        verifyCorrectionJourney(240, 1.3f, 8_000_000L)
+        verifyCorrectionJourney(240, 1.22f, 33_000_000L)
+        verifyCorrectionJourney(251, 1.3f, 16_000_000L)
+    }
+
+    private fun verifyCorrectionJourney(height: Int, fontScale: Float, cadence: Long) = withTaggedLibrary(360, 620, fontScale) {
+        openFilters()
+        setField("Minimum rating", "NaN")
+        setField("Minimum year", "10000")
+        activate("Tags")
+        resize(360, height)
+        frameStepNanos = cadence
+        assertTrue(button("Apply filters").config.contains(SemanticsProperties.Disabled))
+        activate("General")
+        activate("Fix rating", frames = 0)
+        replaceFocusedDialogField("Minimum rating", "NaN", "12.5")
+        assertTrue(button("Apply filters").config.contains(SemanticsProperties.Disabled))
+        activate("Tags")
+        activate("General")
+        activate("Fix year", frames = 0)
+        replaceFocusedDialogField("Minimum year", "10000", "2020")
+        activate("Apply filters")
+        assertTrue(dialogNodes().isEmpty())
+        assertEquals(12.5f, model.animeFilterData.value?.minRating)
+        assertEquals("2020", model.animeFilterData.value?.minYear)
+        openFilters()
+        assertEquals("12.5", dialogField("Minimum rating").config[SemanticsProperties.EditableText].text)
+        assertEquals("2020", dialogField("Minimum year").config[SemanticsProperties.EditableText].text)
+    }
+
+    @Test
+    fun pendingCorrectionCannotOverrideNewerDialogActions() = withTaggedLibrary(360, 620, 1.3f) {
         openFilters()
         setField("Minimum rating", "NaN")
         setField("Minimum year", "10000")
         activate("Tags")
         resize(360, 240)
         activate("General")
-        activate("Fix rating")
-        assertDialogFieldFocused("Minimum rating")
-        setField("Minimum rating", "12.5")
-        assertTrue(button("Apply filters").config.contains(SemanticsProperties.Disabled))
+
+        activate("Fix rating", frames = 0)
+        activate("Fix year", frames = 0)
+        awaitFocusedDialogField("Minimum year")
+        assertFalse(dialogField("Minimum rating").config.getOrNull(SemanticsProperties.Focused) == true)
+
+        activate("General")
+        activate("Fix rating", frames = 0)
+        activate("Tags", frames = 0)
+        render(35)
+        assertDialogVisible("Search tags", "Cancel")
+        activate("General")
+        assertDialogVisible("Fix rating", "Fix year")
+        assertNoFocusedDialogField()
+
+        activate("Fix year", frames = 0)
+        press(Key.Escape, frames = 0)
+        render(35)
+        assertTrue(dialogNodes().isEmpty())
+        openFilters()
+        assertNoFocusedDialogField()
+        assertFalse(button("Apply filters").config.contains(SemanticsProperties.Disabled))
+
+        resize(360, 620)
+        setField("Minimum rating", "NaN")
+        activate("Tags")
+        resize(360, 240)
+        activate("General")
+        activate("Fix rating", frames = 0)
+        activate("Reset", frames = 0)
+        render(35)
+        assertNoFocusedDialogField()
+        assertFalse(button("Apply filters").config.contains(SemanticsProperties.Disabled))
+        assertEquals("", dialogField("Minimum rating").config[SemanticsProperties.EditableText].text)
+    }
+
+    @Test
+    fun correctionSurvivesResizeBeforeScrollPlacement() {
+        for (height in listOf(200, 181)) {
+            withTaggedLibrary(360, 620, 1.3f) {
+                openFilters()
+                setField("Minimum rating", "NaN")
+                activate("Tags")
+                resize(360, 240)
+                activate("General")
+                activate("Fix rating", frames = 0)
+                resize(360, height)
+
+                val field = awaitFocusedDialogField("Minimum rating", requireFullHeight = height == 200)
+                val viewport = dialogNodes().first { it.config.contains(SemanticsActions.ScrollBy) }.boundsInRoot
+                assertEquals(minOf(field.size.height.toFloat(), viewport.height), field.boundsInRoot.height)
+                assertTrue(button("Apply filters").config.contains(SemanticsProperties.Disabled))
+                assertTrue(field.config[SemanticsActions.SetSelection].action!!.invoke(0, 3, false))
+                render()
+                typeIntoFocusedField("8")
+                assertEquals("8", dialogField("Minimum rating").config[SemanticsProperties.EditableText].text)
+                activate("Apply filters")
+                assertEquals(8f, assertNotNull(model.animeFilterData.value).minRating)
+            }
+        }
+    }
+
+    @Test
+    fun correctionRemainsEditableWhenViewportIsShorterThanTheField() {
+        for ((height, fullHeight) in listOf(181 to false, 240 to true)) {
+            withTaggedLibrary(360, 620, 1.3f) {
+                openFilters()
+                setField("Maximum rating", "NaN")
+                activate("Tags")
+                resize(360, height)
+                activate("General")
+                activate("Fix rating", frames = 0)
+                val field = awaitFocusedDialogField("Maximum rating", requireFullHeight = fullHeight)
+                val viewport = dialogNodes().first { it.config.contains(SemanticsActions.ScrollBy) }.boundsInRoot
+                assertEquals(fullHeight, viewport.height >= field.size.height, "Unexpected viewport size")
+                assertEquals("NaN", field.config[SemanticsProperties.EditableText].text)
+                assertTrue(field.config[SemanticsActions.SetSelection].action!!.invoke(0, 3, false))
+                render()
+                typeIntoFocusedField("8")
+                assertEquals("8", dialogField("Maximum rating").config[SemanticsProperties.EditableText].text)
+                activate("Apply filters")
+                val applied = assertNotNull(model.animeFilterData.value)
+                assertEquals(8f, applied.maxRating)
+                assertEquals(null, applied.minRating)
+            }
+        }
+    }
+
+    @Test
+    fun fixYearCanClearTheInvertedMinimumAtDefaultSize() = withTaggedLibrary(720, 620, 1f) {
+        openFilters()
+        setField("Minimum year", "2022")
+        setField("Maximum year", "2020")
         activate("Tags")
         activate("General")
+        assertTrue(button("Apply filters").config.contains(SemanticsProperties.Disabled))
         activate("Fix year")
-        assertDialogFieldFocused("Minimum year")
-        setField("Minimum year", "2020")
+        replaceFocusedDialogField("Minimum year", "2022", "")
+        assertFalse(dialogNodes().any { it.hasText("Fix year") })
         activate("Apply filters")
-        assertTrue(dialogNodes().isEmpty())
-        assertEquals(12.5f, model.animeFilterData.value?.minRating)
-        assertEquals("2020", model.animeFilterData.value?.minYear)
+        val applied = assertNotNull(model.animeFilterData.value)
+        assertEquals(null, applied.minYear)
+        assertEquals("2020", applied.maxYear)
     }
 
     @Test
@@ -248,11 +373,11 @@ private fun LibraryScene.button(label: String) = dialogNodes(merged = true).firs
     it.hasText(label) && it.config.contains(SemanticsActions.OnClick) && !it.boundsInRoot.isEmpty
 } ?: error("Dialog action is not visible: $label")
 
-internal fun LibraryScene.activate(label: String) {
+internal fun LibraryScene.activate(label: String, frames: Int = 5) {
     val node = button(label)
     assertFalse(node.config.contains(SemanticsProperties.Disabled), "$label is disabled")
     assertTrue(node.config[SemanticsActions.RequestFocus].action!!.invoke(), "Could not focus $label")
-    press(Key.Enter)
+    press(Key.Enter, frames)
 }
 
 private fun LibraryScene.findInDialog(label: String, direction: Int = 1) {
@@ -268,18 +393,53 @@ private fun LibraryScene.findInDialog(label: String, direction: Int = 1) {
 
 private fun LibraryScene.setField(label: String, value: String) {
     findInDialog(label)
-    val field = dialogNodes(merged = true).firstOrNull { it.hasText(label) && it.config.contains(SemanticsActions.SetText) }
-        ?: error("Dialog field not found: $label")
+    val field = dialogField(label)
     assertTrue(field.config[SemanticsActions.RequestFocus].action!!.invoke())
     assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString(value)))
     render()
 }
 
-private fun LibraryScene.assertDialogFieldFocused(label: String) {
-    render(35) // Allow the focused field's bring-into-view scroll to settle.
-    assertTrue(dialogNodes(merged = true).any {
-        it.hasText(label) && it.config.getOrNull(SemanticsProperties.Focused) == true && !it.boundsInRoot.isEmpty
-    }, "Dialog field is not focused and visible: $label")
+private fun LibraryScene.dialogField(label: String) = dialogNodes(merged = true).firstOrNull {
+    it.hasText(label) && it.config.contains(SemanticsActions.SetText)
+} ?: error("Dialog field not found: $label")
+
+private fun LibraryScene.assertNoFocusedDialogField() = assertFalse(dialogNodes().any {
+    it.config.contains(SemanticsActions.SetText) && it.config.getOrNull(SemanticsProperties.Focused) == true
+}, "An edit field stole focus after the correction was superseded")
+
+private fun LibraryScene.awaitFocusedDialogField(label: String, requireFullHeight: Boolean = true): SemanticsNode {
+    repeat(35) {
+        val field = dialogField(label)
+        if (field.config.getOrNull(SemanticsProperties.Focused) == true) {
+            assertFieldVisible(label, field, requireFullHeight)
+            return field
+        }
+        render(1)
+    }
+    error("$label is not focused")
+}
+
+private fun assertFieldVisible(label: String, field: SemanticsNode, requireFullHeight: Boolean) {
+    val bounds = field.boundsInRoot
+    if (requireFullHeight) {
+        assertEquals(field.size.height.toFloat(), bounds.height, "$label is clipped: $bounds")
+    } else {
+        assertTrue(bounds.height > 0, "$label is not visible: $bounds")
+    }
+    assertEquals(field.size.width.toFloat(), field.boundsInRoot.width, "$label is clipped: ${field.boundsInRoot}")
+}
+
+private fun LibraryScene.replaceFocusedDialogField(label: String, original: String, updated: String) {
+    awaitFocusedDialogField(label)
+    render(35) // A background bring-into-view operation must not clip the focused field again.
+    val field = dialogField(label)
+    assertEquals(true, field.config.getOrNull(SemanticsProperties.Focused), "$label lost focus")
+    assertFieldVisible(label, field, requireFullHeight = true)
+    assertEquals(original, field.config[SemanticsProperties.EditableText].text)
+    assertTrue(field.config[SemanticsActions.SetSelection].action!!.invoke(0, original.length, false))
+    render()
+    if (updated.isEmpty()) press(Key.Backspace) else typeIntoFocusedField(updated)
+    assertEquals(updated, dialogField(label).config[SemanticsProperties.EditableText].text)
 }
 
 internal fun LibraryScene.selectTag(query: String, name: String) {
