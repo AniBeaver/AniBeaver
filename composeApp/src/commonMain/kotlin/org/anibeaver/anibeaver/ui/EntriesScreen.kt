@@ -133,9 +133,10 @@ fun EntriesScreen(
             val criteria = remember(applied, tagTypes, currentEntryType) { applied.activeCriteria(tagTypes, currentEntryType) }
             val matchesFilters = remember(applied, tagTypes, currentEntryType) { applied.entryPredicate(tagTypes, currentEntryType) }
             val query = titleSearch.trim()
-            val matchingEntries = entriesOfCurrentType.filter {
-                matchesFilters(it.entryData) && (query.isEmpty() || it.entryData.title?.contains(query, ignoreCase = true) == true)
+            val searchedEntries = entriesOfCurrentType.filter {
+                query.isEmpty() || it.entryData.title?.contains(query, ignoreCase = true) == true
             }
+            val matchingEntries = searchedEntries.filter { matchesFilters(it.entryData) }
 
             Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 FlowRow(
@@ -271,6 +272,8 @@ fun EntriesScreen(
                             filterDraftRevision = null
                         }
                     },
+                    previewEntries = searchedEntries.map { it.entryData },
+                    hasTitleSearch = query.isNotEmpty(),
                     initialFilter = filterState.filterData,
                     forManga = forManga,
                 )

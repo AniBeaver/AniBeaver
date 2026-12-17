@@ -12,6 +12,7 @@ import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.Reference
 import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
 import org.anibeaver.anibeaver.core.datastructures.Status
+import org.anibeaver.anibeaver.core.datastructures.TagMatchMode
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,6 +21,88 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class LibraryFilterTest {
+    @Test
+    fun narrowTagsRemainReachableJustAboveTheHeightBreakpoint() {
+        for ((width, height, scale) in listOf(Triple(300, 336, 1f), Triple(360, 432, 1.3f))) {
+            withTaggedLibrary(360, 620, scale) {
+                openFilters()
+                activate("Tags")
+                resize(width, height)
+                assertDialogVisible("Search tags", "Cancel", "Apply filters")
+                selectTag("adventure 090", "Adventure 090")
+                findInDialog("Show selected tags", direction = -1)
+                activate("Show selected tags")
+                findInDialog("Adventure 090")
+                assertDialogVisible("Adventure 090", "Apply filters")
+                activate("Apply filters")
+                assertEquals(1, model.animeFilterData.value?.selectedTagIds?.size)
+                assertTrue(dialogNodes().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    fun previewCountsOnlyCurrentSearchResultsWithoutApplyingDraft() = withLibrary(
+        EntryData(title = "Harbor Feature", rating = 9f),
+        EntryData(title = "Harbor Solo", rating = 6f),
+        EntryData(title = "Field Notes", rating = 9f),
+        width = 720, height = 620, density = Density(1f),
+    ) {
+        type("Harbor")
+        openFilters()
+        assertDialogVisible("2 of 2 search results match")
+        setField("Minimum rating", "8")
+        assertDialogVisible("1 of 2 search results match")
+        assertEquals(null, model.animeFilterData.value?.minRating)
+
+        setField("Minimum rating", "NaN")
+        assertDialogVisible("Fix invalid filters to see matches")
+        assertTrue(dialogNodes().none { it.hasText("1 of 2 search results match") })
+        assertTrue(button("Apply filters").config.contains(SemanticsProperties.Disabled))
+
+        activate("Cancel")
+        assertVisible("Harbor Feature", "Harbor Solo")
+        assertHidden("Field Notes")
+        openFilters()
+        assertDialogVisible("2 of 2 search results match")
+        setField("Minimum rating", "8")
+        assertDialogVisible("1 of 2 search results match")
+        activate("Apply filters")
+        assertVisible("Harbor Feature")
+        assertHidden("Harbor Solo", "Field Notes")
+    }
+
+    @Test
+    fun selectedTagsStayReviewableAndCanBeRemovedWithoutLosingOtherChoices() = withTaggedLibrary(360, 490, 1.3f) {
+        openFilters()
+        setField("Minimum rating", "8")
+        activate("Tags")
+        findInDialog("Match all")
+        activate("Match all")
+        findInDialog("Search tags", direction = -1)
+        selectTag("adventure 090", "Adventure 090")
+        selectTag("northlight", "Northlight")
+        setField("Search tags", "not present")
+        findInDialog("Show selected tags")
+        activate("Show selected tags")
+        assertDialogVisible("2 tags selected")
+        findInDialog("Adventure 090")
+        activate("Adventure 090")
+        assertTrue(dialogNodes().none { it.hasText("Adventure 090") })
+        findInDialog("Northlight")
+        assertDialogVisible("Northlight")
+        findInDialog("Clear selected tags", direction = -1)
+        activate("Clear selected tags")
+        findInDialog("No tags selected.")
+        assertDialogVisible("0 tags selected", "No tags selected.")
+        activate("Apply filters")
+        val applied = assertNotNull(model.animeFilterData.value)
+        assertEquals(emptyList(), applied.selectedTagIds)
+        assertEquals(TagMatchMode.All, applied.tagMatchMode)
+        assertEquals(8f, applied.minRating)
+        assertVisible("1 active criterion · Results: 1 of 4")
+    }
+
     @Test
     fun manyTagsStaySearchableAndDraftActionsReachableAtThreeWidths() {
         for ((width, height, fontScale) in listOf(Triple(360, 490, 1.3f), Triple(720, 620, 1f), Triple(1100, 700, 1f))) {
@@ -282,8 +365,13 @@ class LibraryFilterTest {
                 selectTag("retired", "Retired")
                 activate("Apply filters")
                 assertVisible("Harbor Original")
+                openFilters()
+                assertDialogVisible("1 of 1 search results match")
                 TagsController.removeTagById(id)
                 render()
+                assertDialogVisible("Fix invalid filters to see matches")
+                assertTrue(button("Apply filters").config.contains(SemanticsProperties.Disabled))
+                activate("Cancel")
                 assertVisible("No entries match your search or filters.", "Clear filters", "Clear search")
                 click("Clear filters")
                 assertVisible("Harbor Original", "Clear search")
