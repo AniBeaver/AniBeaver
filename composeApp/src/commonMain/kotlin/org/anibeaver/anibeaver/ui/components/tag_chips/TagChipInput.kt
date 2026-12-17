@@ -37,6 +37,23 @@ fun TagChipInput(
     onCreateTagClick: ((String) -> Unit)? = null,
     createLabel: String = "Create ${label.lowercase()}",
     fieldModifier: Modifier = Modifier,
+) = TagChipInput(tags, onTagsChange, tagType, input, onInputChange, modifier, label,
+    onCreateTagClick, createLabel, fieldModifier, enabled = true)
+
+@Composable
+internal fun TagChipInput(
+    tags: List<Int>,
+    onTagsChange: (List<Int>) -> Unit,
+    tagType: TagType,
+    input: String,
+    onInputChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    label: String = "Tags",
+    onCreateTagClick: ((String) -> Unit)? = null,
+    createLabel: String = "Create ${label.lowercase()}",
+    fieldModifier: Modifier = Modifier,
+    enabled: Boolean,
+    canEdit: () -> Boolean = { enabled },
 ) {
     var textFieldWidth by remember { mutableStateOf(0) }
     var textFieldHeight by remember { mutableStateOf(0) }
@@ -57,7 +74,7 @@ fun TagChipInput(
                 var focused by remember { mutableStateOf(false) }
                 var dismissed by remember(input) { mutableStateOf(false) }
                 var selected by remember(input) { mutableIntStateOf(0) }
-                val expanded = focused && !dismissed && suggestions.isNotEmpty()
+                val expanded = enabled && focused && !dismissed && suggestions.isNotEmpty()
                 val active = selected.coerceIn(0, (suggestions.size - 1).coerceAtLeast(0))
                 val bringFieldIntoView = remember { BringIntoViewRequester() }
 
@@ -67,11 +84,13 @@ fun TagChipInput(
                 }
 
                 fun accept(index: Int) {
+                    if (!canEdit()) return
                     onTagsChange(tags + suggestions[index].id)
                     onInputChange("")
                 }
 
                 fun submit(): Boolean {
+                    if (!canEdit()) return false
                     if (expanded) {
                         accept(active)
                         return true
@@ -84,7 +103,8 @@ fun TagChipInput(
 
                 OutlinedTextField(
                     value = input,
-                    onValueChange = onInputChange,
+                    onValueChange = { if (canEdit()) onInputChange(it) },
+                    enabled = enabled,
                     label = { Text(label) },
                     singleLine = true,
                     minLines = 1,
@@ -98,7 +118,7 @@ fun TagChipInput(
                         }
                         .onFocusChanged { focused = it.isFocused }
                         .onPreviewKeyEvent { event ->
-                            if (event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
+                            if (!canEdit() || event.type != KeyEventType.KeyDown || event.isCtrlPressed || event.isAltPressed || event.isMetaPressed) {
                                 return@onPreviewKeyEvent false
                             }
                             when {
@@ -154,7 +174,8 @@ fun TagChipInput(
             }
             if (onCreateTagClick != null) {
                 OutlinedButton(
-                    onClick = { onCreateTagClick(input.trim()) },
+                    onClick = { if (canEdit()) onCreateTagClick(input.trim()) },
+                    enabled = enabled,
                     contentPadding = PaddingValues(horizontal = 12.dp),
                 ) {
                     Text(createLabel)
@@ -170,14 +191,16 @@ fun TagChipInput(
                 tags.mapNotNull { id -> TagsController.tags.find { it.id == id && it.type == tagType } }.forEach { tag ->
                     TagChip(
                         label = tag.name,
-                        onDelete = { onTagsChange(tags - tag.id) },
+                        onDelete = { if (canEdit()) onTagsChange(tags - tag.id) },
                         color = parseHexColor(tag.color),
+                        enabled = enabled,
                     )
                 }
             }
         }
 
         LaunchedEffect(input) {
+            if (!canEdit()) return@LaunchedEffect
             val trimmed = input.trimEnd()
             if (trimmed.endsWith(",") && trimmed.dropLast(1).isNotBlank()) {
                 val newTag = trimmed.dropLast(1).trim()
@@ -222,6 +245,7 @@ fun TagChipInput(
             onCreateTagClick = onCreateTagClick,
             createLabel = createLabel,
             fieldModifier = fieldModifier,
+            enabled = true,
         )
     }
 }

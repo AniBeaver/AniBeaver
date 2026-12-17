@@ -18,12 +18,13 @@ import io.github.vinceglb.filekit.coil.AsyncImage
 fun ImagePreview(
     modifier: Modifier = Modifier,
     file: PlatformFile?,
+    enabled: Boolean = true,
     onClick: () -> Unit = {}
 ) {
     Box(
         modifier = modifier
             .size(120.dp)
-            .clickable { onClick() },
+            .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
         if (file != null) {

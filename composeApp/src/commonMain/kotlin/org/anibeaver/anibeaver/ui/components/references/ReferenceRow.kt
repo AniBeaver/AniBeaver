@@ -20,6 +20,8 @@ internal fun ReferenceRow(
     reference: Reference,
     isArtworkSource: Boolean,
     forManga: Boolean,
+    enabled: Boolean,
+    canEdit: () -> Boolean,
     onNoteChange: (String) -> Unit,
     onSearch: () -> Unit,
     onUnlink: () -> Unit,
@@ -29,7 +31,7 @@ internal fun ReferenceRow(
     onMoveDown: (() -> Unit)?,
     trackingFields: @Composable () -> Unit,
 ) {
-    var showLinkMenu by remember { mutableStateOf(false) }
+    var showLinkMenu by remember(enabled) { mutableStateOf(false) }
     val uriHandler = LocalUriHandler.current
     val linked = reference.alId.isNotBlank()
     val valid = idIsValid(reference.alId)
@@ -43,17 +45,22 @@ internal fun ReferenceRow(
                 OutlinedTextField(
                     value = reference.note,
                     onValueChange = onNoteChange,
+                    enabled = enabled,
                     singleLine = true,
                     label = { Text(if (forManga) "Reference note" else "Season name") },
                     modifier = Modifier.widthIn(min = 112.dp).weight(1f),
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (onMoveUp != null || onMoveDown != null) {
-                        ReorderButtons(onMoveUp, onMoveDown, Modifier.width(36.dp).height(48.dp))
+                        ReorderButtons(onMoveUp.takeIf { enabled }, onMoveDown.takeIf { enabled }, Modifier.width(36.dp).height(48.dp))
                     }
                     Box {
                         DarkTooltipBox(linkAction) {
-                            IconButton(onClick = { if (linked) showLinkMenu = true else onSearch() }) {
+                            IconButton(onClick = {
+                                if (canEdit()) {
+                                    if (linked) showLinkMenu = true else onSearch()
+                                }
+                            }, enabled = enabled) {
                                 Icon(Icons.Default.Link, contentDescription = linkAction)
                             }
                         }
@@ -66,7 +73,7 @@ internal fun ReferenceRow(
                                 DropdownMenuItem(text = { Text("Open on AniList") }, onClick = {
                                     showLinkMenu = false
                                     val type = if (forManga) "manga" else "anime"
-                                    uriHandler.openUri("https://anilist.co/$type/${reference.alId}")
+                                    if (canEdit()) uriHandler.openUri("https://anilist.co/$type/${reference.alId}")
                                 })
                                 if (!reference.isPriority) {
                                     DropdownMenuItem(text = { Text("Prefer for artwork") }, onClick = {
@@ -83,7 +90,7 @@ internal fun ReferenceRow(
                     }
                     val removeLabel = "Remove ${reference.note.ifBlank { if (forManga) "reference" else "season" }}"
                     DarkTooltipBox(removeLabel) {
-                        IconButton(onClick = onDelete) {
+                        IconButton(onClick = onDelete, enabled = enabled) {
                             Icon(Icons.Default.Delete, contentDescription = removeLabel, tint = MaterialTheme.colorScheme.error)
                         }
                     }

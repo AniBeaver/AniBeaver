@@ -21,17 +21,23 @@ import org.anibeaver.anibeaver.core.datastructures.Reference
 import org.anibeaver.anibeaver.core.datastructures.Status
 
 @Composable
-internal fun SeasonTrackingFields(reference: Reference, forManga: Boolean, onChange: ((Reference) -> Reference) -> Unit) {
-    var choosingStatus by remember { mutableStateOf(false) }
+internal fun SeasonTrackingFields(
+    reference: Reference,
+    forManga: Boolean,
+    enabled: Boolean,
+    canEdit: () -> Boolean,
+    onChange: ((Reference) -> Reference) -> Unit,
+) {
+    var choosingStatus by remember(enabled) { mutableStateOf(false) }
     FlowRow(
         horizontalArrangement = Arrangement.spacedBy(8.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp),
         itemVerticalAlignment = Alignment.CenterVertically,
     ) {
-        OptionalCountField(if (forManga) "Read" else "Watched", reference.progress) { value -> onChange { it.copy(progress = value) } }
-        OptionalCountField(if (forManga) "Ch. Total" else "Total", reference.total) { value -> onChange { it.copy(total = value) } }
+        OptionalCountField(if (forManga) "Read" else "Watched", reference.progress, enabled) { value -> onChange { it.copy(progress = value) } }
+        OptionalCountField(if (forManga) "Ch. Total" else "Total", reference.total, enabled) { value -> onChange { it.copy(total = value) } }
         if (!forManga) Box {
-            TextButton(onClick = { choosingStatus = true }) {
+            TextButton(onClick = { if (canEdit()) choosingStatus = true }, enabled = enabled) {
                 Text(reference.status?.displayName ?: "Set status")
             }
             DropdownMenu(expanded = choosingStatus, onDismissRequest = { choosingStatus = false }) {
@@ -47,9 +53,10 @@ internal fun SeasonTrackingFields(reference: Reference, forManga: Boolean, onCha
 }
 
 @Composable
-private fun OptionalCountField(label: String, value: Int?, onChange: (Int?) -> Unit) {
+private fun OptionalCountField(label: String, value: Int?, enabled: Boolean, onChange: (Int?) -> Unit) {
     OutlinedTextField(
         value = value?.toString().orEmpty(),
+        enabled = enabled,
         onValueChange = { text ->
             if (text.isEmpty()) onChange(null)
             else if (text.all { it in '0'..'9' }) text.toIntOrNull()?.let(onChange)

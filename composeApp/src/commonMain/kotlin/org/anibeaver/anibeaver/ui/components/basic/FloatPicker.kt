@@ -10,7 +10,9 @@ fun FloatPicker(
     onValueChange: (Float?) -> Unit,
     modifier: Modifier = Modifier,
     label: String = "",
-    highlightIfEmpty: Boolean = false
+    highlightIfEmpty: Boolean = false,
+    enabled: Boolean = true,
+    canEdit: () -> Boolean = { enabled },
 ) {
     var textValue by remember { mutableStateOf(value?.toString() ?: "") }
 
@@ -43,6 +45,8 @@ fun FloatPicker(
             }
         },
         label = label,
-        highlightIfEmpty = highlightIfEmpty
+        highlightIfEmpty = highlightIfEmpty,
+        enabled = enabled,
+        canEdit = canEdit,
     )
 }

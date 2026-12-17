@@ -13,7 +13,9 @@ fun IntPicker(
     modifier: Modifier = Modifier,
     label: String = "Value",
     min: Int = 0,
-    max: Int = Int.MAX_VALUE
+    max: Int = Int.MAX_VALUE,
+    enabled: Boolean = true,
+    canEdit: () -> Boolean = { enabled },
 ) {
     SpinBox(
         value = value.toString(),
@@ -27,7 +29,9 @@ fun IntPicker(
         modifier = modifier,
         filter = { input -> input.filter { it.isDigit() } },
         maxLength = max.toString().length,
-        label = label
+        label = label,
+        enabled = enabled,
+        canEdit = canEdit,
     )
 }
 

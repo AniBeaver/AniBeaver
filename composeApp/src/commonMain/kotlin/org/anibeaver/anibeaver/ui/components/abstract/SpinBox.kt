@@ -22,14 +22,18 @@ fun SpinBox(
     filter: (String) -> String = { it },
     maxLength: Int = Int.MAX_VALUE,
     label: String = "",
-    highlightIfEmpty: Boolean = false
+    highlightIfEmpty: Boolean = false,
+    enabled: Boolean = true,
+    canEdit: () -> Boolean = { enabled },
 ) {
     val shouldHighlight = highlightIfEmpty && value.isEmpty()
 
     Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
         OutlinedTextField(
             value = value,
+            enabled = enabled,
             onValueChange = {
+                if (!canEdit()) return@OutlinedTextField
                 var filtered = filter(it)
                 if (filtered.length > maxLength) filtered = filtered.take(maxLength)
                 onValueChange(filtered)
@@ -53,8 +57,8 @@ fun SpinBox(
             }
         )
         UpDownButtons(
-            onIncrement = onIncrement,
-            onDecrement = onDecrement
+            onIncrement = if (enabled) ({ if (canEdit()) onIncrement() }) else null,
+            onDecrement = if (enabled) ({ if (canEdit()) onDecrement() }) else null,
         )
     }
 }

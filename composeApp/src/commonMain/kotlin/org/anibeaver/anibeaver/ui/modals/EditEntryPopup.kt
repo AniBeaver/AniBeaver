@@ -3,6 +3,7 @@ package org.anibeaver.anibeaver.ui.modals
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.AlertDialogDefaults
 import androidx.compose.material3.BasicAlertDialog
 import androidx.compose.material3.Button
@@ -25,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -57,11 +59,36 @@ fun EditEntryPopup(
     chooseArtwork: suspend () -> Art? = ImageController::chooseAndResaveNewArt,
     aniListSearchTitle: String? = null,
     ratingSettings: Settings = SettingsController.settings,
+    canInteract: () -> Boolean = { !saving },
 ) {
-
+    // Child callbacks may dispatch against the previous frame. The session predicate reads
+    // the live saving/ownership state, unlike the enabled flags used for presentation.
+    val latestCanInteract by rememberUpdatedState(canInteract)
+    fun canEdit() = latestCanInteract()
     val quickAddTitle = aniListSearchTitle?.takeIf { forceShowAutofillPopup && it.isNotBlank() }
+    val entryType = if (forManga) EntryType.Manga else EntryType.Anime
+    val startInMetadata = forceShowAutofillPopup && alIdToBePassed.isNotBlank()
+    val initialReferences = remember(show) {
+        val existing = initialValues?.references.orEmpty()
+        if (startInMetadata && existing.isEmpty()) listOf(Reference(
+            note = if (forManga) "Reference" else quickAddTitle ?: "Season",
+            alId = alIdToBePassed,
+            name = quickAddTitle.orEmpty(),
+        )) else existing
+    }
+    val initialDraft = remember(show) {
+        val base = initialValues ?: EntryData(releaseYear = "", status = Status.Planning, type = entryType)
+        base.copy(
+            title = initialValues?.title ?: quickAddTitle.orEmpty(),
+            genreIds = initialValues.personalTagIds(),
+            tagIds = emptyList(), // Legacy personal tags are included in genreIds.
+            references = initialReferences,
+            type = entryType,
+            trackingRevision = null,
+        )
+    }
     var animeName: String? by remember(show) { mutableStateOf(initialValues?.title ?: quickAddTitle.orEmpty()) }
-    var releaseYear by remember(show) { mutableStateOf(initialValues?.releaseYear ?: "2010") }
+    var releaseYear by remember(show) { mutableStateOf(initialDraft.releaseYear) }
     var studioIds by remember(show) { mutableStateOf(initialValues?.studioIds ?: emptyList()) }
     var authorIds by remember(show) { mutableStateOf(initialValues?.authorIds ?: emptyList()) }
     // Legacy personal tags share the genre membership in the current database.
@@ -71,8 +98,8 @@ fun EditEntryPopup(
     var rating by remember(show) { mutableStateOf<Float?>(initialValues?.rating?.takeIf { it != 0f }) }
     var status by remember(show) { mutableStateOf(initialValues?.status ?: Status.Planning) }
     var statusHasBeenChanged by remember(show) { mutableStateOf(initialValues?.status != null && initialValues.status != Status.Planning) }
-    var releasingEvery by remember(show) { mutableStateOf(initialValues?.releasingEvery ?: ReleaseSchedule.Monday) }
-    var references by remember(show) { mutableStateOf(initialValues?.references ?: emptyList()) }
+    var releasingEvery by remember(show) { mutableStateOf(initialDraft.releasingEvery) }
+    var references by remember(show) { mutableStateOf(initialReferences) }
     var personalTagInput by remember(show) { mutableStateOf("") }
     var creditTagInput by remember(show) { mutableStateOf("") }
     val creditTagType = if (forManga) TagType.AUTHOR else TagType.STUDIO
@@ -80,46 +107,23 @@ fun EditEntryPopup(
     var newTagInitialType by remember(show) { mutableStateOf(TagType.GENRE) }
     var newTagInitialName by remember(show) { mutableStateOf("") }
     var showAutofillPopup by remember(show) { mutableStateOf(false) }
-    var episodesTotal by remember(show) { mutableStateOf(initialValues?.episodesTotal ?: 1) }
+    var episodesTotal by remember(show) { mutableStateOf(initialDraft.episodesTotal) }
     var episodesProgress by remember(show) { mutableStateOf(initialValues?.episodesProgress ?: 0) }
-    var rewatches by remember(show) { mutableStateOf(initialValues?.rewatches ?: 1) }
-    var bannerArt: Art by remember(show) { mutableStateOf(initialValues?.bannerArt ?: Art("empty", "")) }
-    var coverArt: Art by remember(show) { mutableStateOf(initialValues?.coverArt ?: Art("empty", "")) }
+    var rewatches by remember(show) { mutableStateOf(initialDraft.rewatches) }
+    var bannerArt by remember(show) { mutableStateOf(initialDraft.bannerArt) }
+    var coverArt: Art by remember(show) { mutableStateOf(initialDraft.coverArt) }
 
+    // Mount the editor's dialog first so the review owns the topmost window and keyboard focus.
     LaunchedEffect(show) {
-        if (!show) return@LaunchedEffect
-
-        animeName = initialValues?.title ?: quickAddTitle.orEmpty()
-        releaseYear = initialValues?.releaseYear ?: "2010"
-        studioIds = initialValues?.studioIds ?: emptyList()
-        authorIds = initialValues?.authorIds ?: emptyList()
-        genreIds = initialValues.personalTagIds()
-        description = initialValues?.description ?: ""
-        rating = initialValues?.rating?.takeIf { it != 0f }
-        status = initialValues?.status ?: Status.Planning
-        statusHasBeenChanged = initialValues?.status != null && initialValues.status != Status.Planning
-        releasingEvery = initialValues?.releasingEvery ?: ReleaseSchedule.Monday
-        references = initialValues?.references ?: emptyList()
-        episodesTotal = initialValues?.episodesTotal ?: 0
-        episodesProgress = initialValues?.episodesProgress ?: 0
-        rewatches = initialValues?.rewatches ?: 1
-        bannerArt = initialValues?.bannerArt ?: Art("empty", "")
-        coverArt = initialValues?.coverArt ?: Art("empty", "")
-
+        if (show && startInMetadata && canEdit()) showAutofillPopup = true
     }
 
-    LaunchedEffect(show, forceShowAutofillPopup, alIdToBePassed, quickAddTitle) {
-        if (show && forceShowAutofillPopup && alIdToBePassed.isNotBlank()) {
-            showAutofillPopup = true
-            if (references.isEmpty()) {
-                references = listOf(Reference(
-                    note = if (forManga) "Reference" else quickAddTitle ?: "Season",
-                    alId = alIdToBePassed,
-                    name = quickAddTitle.orEmpty(),
-                ))
-            }
-        }
-    }
+    fun currentDraft() = initialDraft.copy(
+        title = animeName, releaseYear = releaseYear, studioIds = studioIds, authorIds = authorIds,
+        genreIds = genreIds, description = description, rating = rating ?: 0f, status = status,
+        releasingEvery = releasingEvery, references = references, coverArt = coverArt, bannerArt = bannerArt,
+        episodesTotal = episodesTotal, episodesProgress = episodesProgress, rewatches = rewatches,
+    )
 
     val titleRequester = remember { FocusRequester() }
     val personalTagsRequester = remember { FocusRequester() }
@@ -127,6 +131,7 @@ fun EditEntryPopup(
     val releasingEveryRequester = remember { FocusRequester() }
 
     fun openNewTag(type: TagType, name: String) {
+        if (!canEdit()) return
         newTagInitialType = type
         newTagInitialName = name
         showNewTagPopup = true
@@ -144,6 +149,7 @@ fun EditEntryPopup(
     }
 
     suspend fun applyAutofillSelection(selection: AutofillResultSelection) {
+        if (!canEdit()) return
         fun massCreateAndApplyTags(tagList: List<String>, newTagType: TagType) {
             for (newTagName in tagList) {
                 val newTagId = TagsController.safeCreateByName(newTagName, "#ffffff", newTagType)
@@ -161,7 +167,8 @@ fun EditEntryPopup(
 
         try {
             if (selection.cover != null && selection.cover.isNotBlank()) {
-                coverArt = ImageController.downloadNewArt(selection.cover)
+                val art = ImageController.downloadNewArt(selection.cover)
+                if (canEdit()) coverArt = art
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -169,9 +176,11 @@ fun EditEntryPopup(
             showAlert("Failed to download cover image: ${e.message ?: "Unknown error"}")
         }
 
+        if (!canEdit()) return
         try {
             if (selection.banner != null && selection.banner.isNotBlank()) {
-                bannerArt = ImageController.downloadNewArt(selection.banner)
+                val art = ImageController.downloadNewArt(selection.banner)
+                if (canEdit()) bannerArt = art
             }
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -179,6 +188,7 @@ fun EditEntryPopup(
             showAlert("Failed to download banner image: ${e.message ?: "Unknown error"}")
         }
 
+        if (!canEdit()) return
         massCreateAndApplyTags(selection.genres, TagType.GENRE)
         massCreateAndApplyTags(selection.studios, TagType.STUDIO)
         massCreateAndApplyTags(selection.author, TagType.AUTHOR)
@@ -188,15 +198,24 @@ fun EditEntryPopup(
 
     if (show) {
         val coroutineScope = rememberCoroutineScope()
+        val editable = !saving
         var artworkPending by remember { mutableStateOf(false) }
+        var confirmingDiscard by remember { mutableStateOf(false) }
+
+        fun requestClose() {
+            if (!canEdit() || confirmingDiscard) return
+            if (currentDraft() != initialDraft || personalTagInput.isNotEmpty() || creditTagInput.isNotEmpty()) {
+                confirmingDiscard = true
+            } else onDismiss()
+        }
 
         // Mark pending before launching so another click (including Save) cannot race the coroutine.
         fun applyArtwork(block: suspend () -> Unit) {
-            if (artworkPending || saving) return
+            if (artworkPending || !canEdit()) return
             artworkPending = true
             coroutineScope.launch {
                 try {
-                    block()
+                    if (canEdit()) block()
                 } finally {
                     artworkPending = false
                 }
@@ -207,7 +226,7 @@ fun EditEntryPopup(
             try {
                 val artwork = chooseArtwork()
                 currentCoroutineContext().ensureActive()
-                artwork?.let(apply)
+                if (canEdit()) artwork?.let(apply)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -216,10 +235,11 @@ fun EditEntryPopup(
         }
 
         AutofillPopup(
-            show = showAutofillPopup,
+            show = showAutofillPopup && editable,
             references = references,
             onDismiss = { showAutofillPopup = false },
-            onConfirm = { selection ->
+            onConfirm = applyMetadata@{ selection ->
+                if (!canEdit() || !showAutofillPopup) return@applyMetadata
                 showAutofillPopup = false
                 applyArtwork {
                     try {
@@ -229,13 +249,14 @@ fun EditEntryPopup(
                     }
                 }
             },
-            onPullFromAniList = { referenceIds, priorityIndex, onPulled, onError ->
+            onPullFromAniList = pullMetadata@{ referenceIds, priorityIndex, onPulled, onError ->
+                if (!canEdit() || !showAutofillPopup) return@pullMetadata
                 AutofillController.pullParsedAutofill(
                     referenceIds,
-                    { result -> onPulled(result) },
+                    { result -> if (canEdit()) onPulled(result) },
                     coroutineScope,
                     priorityIndex,
-                    onError = onError,
+                    onError = { error -> if (canEdit()) onError(error) },
                     forManga = forManga,
                 )
             },
@@ -243,39 +264,20 @@ fun EditEntryPopup(
             preselectFields = initialValues == null && forceShowAutofillPopup,
             entryProgress = episodesProgress,
             preferredTitle = quickAddTitle.takeIf { references.any { ref -> ref.alId == alIdToBePassed } },
+            canEdit = { canEdit() && showAutofillPopup },
         )
-        EntryEditorDialog(confirmButton = {
+        EntryEditorDialog(onDismissRequest = ::requestClose, confirmButton = {
             Button(
                 onClick = {
-                    if (artworkPending || saving || saveConflict || animeName.isNullOrBlank()) return@Button
-                    onConfirm(
-                        EntryData(
-                            title = animeName,
-                            releaseYear = releaseYear,
-                            studioIds = studioIds,
-                            authorIds = authorIds,
-                            genreIds = genreIds,
-                            description = description,
-                            rating = rating ?: 0f,
-                            status = status,
-                            releasingEvery = releasingEvery,
-                            tagIds = emptyList(), // Legacy IDs are already included in genreIds.
-                            references = references,
-                            coverArt = coverArt,
-                            bannerArt = bannerArt,
-                            episodesTotal = episodesTotal,
-                            episodesProgress = episodesProgress,
-                            rewatches = rewatches,
-                            type = if (forManga) EntryType.Manga else EntryType.Anime
-                        )
-                    )
+                    if (artworkPending || !canEdit() || saveConflict || confirmingDiscard || animeName.isNullOrBlank()) return@Button
+                    onConfirm(currentDraft())
                 },
                 enabled = !animeName.isNullOrBlank() && !saving && !saveConflict && !artworkPending
             ) {
                 Text(if (saving) "Saving…" else if (initialValues == null) "Create entry" else "Save changes")
             }
         }, dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !saving) { Text("Cancel") }
+            TextButton(onClick = ::requestClose, enabled = !saving) { Text("Cancel") }
         }, title = {
             val media = if (forManga) "manga" else "anime"
             Text(when {
@@ -299,7 +301,8 @@ fun EditEntryPopup(
                     animeName?.let { name ->
                         OutlinedTextField(
                             value = name,
-                            onValueChange = { animeName = it },
+                            onValueChange = { if (canEdit()) animeName = it },
+                            enabled = editable,
                             label = { Text(if (forManga) "Manga name" else "Anime Name") },
                             modifier = Modifier.fillMaxWidth().focusRequester(titleRequester)
                                 .focusProperties { next = personalTagsRequester },
@@ -320,6 +323,8 @@ fun EditEntryPopup(
                                 .focusProperties { previous = titleRequester },
                             onCreateTagClick = { openNewTag(TagType.GENRE, it) },
                             createLabel = "Create tag",
+                            enabled = editable,
+                            canEdit = ::canEdit,
                         )
                         TagChipInput(
                             tags = if (forManga) authorIds else studioIds,
@@ -332,6 +337,8 @@ fun EditEntryPopup(
                             label = if (forManga) "Author" else "Studio",
                             modifier = Modifier.fillMaxWidth(),
                             onCreateTagClick = { openNewTag(creditTagType, it) },
+                            enabled = editable,
+                            canEdit = ::canEdit,
                         )
                     }
                     EntryEditorHeading("Tracking")
@@ -376,7 +383,9 @@ fun EditEntryPopup(
                                         },
                                         label = if (status == Status.Planning) "Priority" else "Rating",
                                         modifier = Modifier.weight(1f),
-                                        highlightIfEmpty = currentTier == -1
+                                        highlightIfEmpty = currentTier == -1,
+                                        enabled = editable,
+                                        canEdit = ::canEdit,
                                     )
                                 } else {
                                     FloatPicker(
@@ -384,7 +393,9 @@ fun EditEntryPopup(
                                         onValueChange = { rating = it },
                                         label = if (status == Status.Planning) "Priority" else "Rating",
                                         modifier = Modifier.weight(1f),
-                                        highlightIfEmpty = true
+                                        highlightIfEmpty = true,
+                                        enabled = editable,
+                                        canEdit = ::canEdit,
                                     )
                                 }
                             }
@@ -416,6 +427,8 @@ fun EditEntryPopup(
                             },
                             onDecrement = { episodesProgress = (episodesProgress - 1).coerceAtLeast(0) },
                             label = if (forManga) "Ch. Progress" else "Ep. Progress",
+                            enabled = editable,
+                            canEdit = ::canEdit,
                             modifier = Modifier.widthIn(min = progressPickerWidth).weight(1f)
                         )
                         IntPicker(
@@ -424,6 +437,8 @@ fun EditEntryPopup(
                             onIncrement = { episodesTotal += 1 },
                             onDecrement = { episodesTotal = (episodesTotal - 1).coerceAtLeast(0) },
                             label = if (forManga) "Chs. Total" else "Eps Total",
+                            enabled = editable,
+                            canEdit = ::canEdit,
                             modifier = Modifier.widthIn(min = progressPickerWidth).weight(1f)
                         )
                         IntPicker(
@@ -432,6 +447,8 @@ fun EditEntryPopup(
                             onIncrement = { rewatches += 1 },
                             onDecrement = { rewatches = (rewatches - 1).coerceAtLeast(0) },
                             label = if (forManga) "Rereads" else "Rewatches",
+                            enabled = editable,
+                            canEdit = ::canEdit,
                             modifier = Modifier.widthIn(min = progressPickerWidth).weight(1f)
                         )
                     }
@@ -453,12 +470,16 @@ fun EditEntryPopup(
                             label = "Status",
                             modifier = Modifier.widthIn(min = 152.dp).weight(1f).focusRequester(statusRequester)
                                 .focusProperties { next = releasingEveryRequester },
-                            highlightIfEmpty = !statusHasBeenChanged
+                            highlightIfEmpty = !statusHasBeenChanged,
+                            enabled = editable,
+                            canEdit = ::canEdit,
                         )
                         SimpleDropdown(
                             options = ReleaseSchedule.entries.toList(),
                             selectedOption = releasingEvery,
                             onOptionSelected = { releasingEvery = it },
+                            enabled = editable,
+                            canEdit = ::canEdit,
                             label = if (forManga) "Releasing every" else "Airing every",
                             modifier = Modifier.widthIn(min = 160.dp).weight(1f).focusRequester(releasingEveryRequester)
                         )
@@ -469,19 +490,23 @@ fun EditEntryPopup(
                             }, onDecrement = {
                                 val year = releaseYear.toIntOrNull() ?: 0
                                 if (year > 0) releaseYear = (year - 1).toString()
-                            }, modifier = Modifier.widthIn(min = 112.dp).weight(1f), label = "Year"
+                            }, modifier = Modifier.widthIn(min = 112.dp).weight(1f), label = "Year",
+                            enabled = editable, canEdit = ::canEdit,
                         )
                     }
                     EntryReferences(
                         references, forManga,
-                        metadataEnabled = !artworkPending && !saving,
-                        onChooseMetadata = { showAutofillPopup = true },
-                    ) { update -> references = update(references) }
+                        enabled = editable,
+                        canEdit = ::canEdit,
+                        metadataEnabled = !artworkPending && editable,
+                        onChooseMetadata = { if (!artworkPending && canEdit()) showAutofillPopup = true },
+                    ) { update -> if (canEdit()) references = update(references) }
 
                     NewTagPopup(
-                        show = showNewTagPopup,
+                        show = showNewTagPopup && editable,
                         onDismiss = { showNewTagPopup = false },
-                        onConfirm = { name, color, type ->
+                        onConfirm = createTag@{ name, color, type ->
+                            if (!canEdit() || !showNewTagPopup) return@createTag
                             try {
                                 val newId = TagsController.addTag(name, color, type)
                                 applyTagToThisEntry(newId, type)
@@ -498,7 +523,8 @@ fun EditEntryPopup(
 
                     OutlinedTextField(
                         value = description,
-                        onValueChange = { description = it },
+                        onValueChange = { if (canEdit()) description = it },
+                        enabled = editable,
                         label = { Text("Description") },
                         modifier = Modifier.fillMaxWidth().height(120.dp),
                         maxLines = 5
@@ -516,9 +542,10 @@ fun EditEntryPopup(
                                         .semantics { contentDescription = "Choose cover artwork" },
                                     imagePath = coverArt.localPath,
                                     onImagePathChange = { newPath ->
-                                        coverArt = coverArt.copy(localPath = newPath)
+                                        if (canEdit()) coverArt = coverArt.copy(localPath = newPath)
                                     },
                                     onClick = { chooseLocalArtwork { coverArt = it } },
+                                    enabled = editable,
                                 )
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -528,9 +555,10 @@ fun EditEntryPopup(
                                         .semantics { contentDescription = "Choose banner artwork" },
                                     imagePath = bannerArt.localPath,
                                     onImagePathChange = { newPath ->
-                                        bannerArt = bannerArt.copy(localPath = newPath)
+                                        if (canEdit()) bannerArt = bannerArt.copy(localPath = newPath)
                                     },
                                     onClick = { chooseLocalArtwork { bannerArt = it } },
+                                    enabled = editable,
                                 )
                             }
                         }
@@ -538,6 +566,18 @@ fun EditEntryPopup(
                 }
             }
         })
+        if (confirmingDiscard) {
+            AlertDialog(
+                onDismissRequest = { confirmingDiscard = false },
+                title = { Text("Discard changes?") },
+                confirmButton = {
+                    TextButton(onClick = { if (canEdit()) onDismiss() }, enabled = !saving) {
+                        Text("Discard draft", color = MaterialTheme.colorScheme.error)
+                    }
+                },
+                dismissButton = { TextButton(onClick = { confirmingDiscard = false }) { Text("Keep editing") } },
+            )
+        }
     }
 }
 
@@ -549,12 +589,13 @@ private fun EntryEditorHeading(title: String) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun EntryEditorDialog(
+    onDismissRequest: () -> Unit,
     confirmButton: @Composable () -> Unit,
     dismissButton: @Composable () -> Unit,
     title: @Composable () -> Unit,
     text: @Composable ColumnScope.() -> Unit,
 ) {
-    BasicAlertDialog(onDismissRequest = {}) {
+    BasicAlertDialog(onDismissRequest = onDismissRequest, properties = DialogProperties(dismissOnClickOutside = false)) {
         BoxWithConstraints {
             val horizontalPadding = if (maxWidth < 360.dp) 12.dp else 24.dp
             val short = maxHeight < 320.dp

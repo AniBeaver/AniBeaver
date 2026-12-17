@@ -454,6 +454,37 @@ class EditEntryPopupLayoutTest {
     }
 
     @Test
+    fun cancelAndEscapeProtectTheDraftButKeepEditingAndDiscardAreExplicit() = withEditor(420, 460) {
+        setText("Anime Name", "A drafted change")
+        activate("Cancel")
+        assertTrue(isOpen, "Cancel should not silently discard edited data")
+        assertTrue(hasText("Discard changes?"))
+        activate("Keep editing")
+        assertEquals("A drafted change", fieldText("Anime Name"))
+        press(Key.Escape)
+        assertTrue(hasText("Discard changes?"))
+        activate("Discard draft")
+        assertFalse(isOpen)
+        assertNull(saved)
+    }
+
+    @Test
+    fun newEntryStartsWithNoInventedYearScheduleProgressOrRewatches() = withAniListFixture { provider ->
+        withEditor(500, 520, fixture = null, api = provider.api) {
+            assertFalse(isActionEnabled("Create entry"))
+            setText("Anime Name", "Local title")
+            activate("Create entry")
+            val draft = assertNotNull(saved)
+            assertEquals("", draft.releaseYear)
+            assertEquals(ReleaseSchedule.Irregular, draft.releasingEvery)
+            assertEquals(0, draft.episodesProgress)
+            assertEquals(0, draft.episodesTotal)
+            assertEquals(0, draft.rewatches)
+        }
+        assertEquals(0, provider.requests.get())
+    }
+
+    @Test
     fun normalAndWideEditorsKeepProgressPickersInOneRow() {
         for (width in listOf(600, 900)) {
             withEditor(width, 600) {
