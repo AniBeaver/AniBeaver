@@ -1,6 +1,9 @@
 package org.anibeaver.anibeaver.core
 
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import org.anibeaver.anibeaver.core.datastructures.Tag
 import org.anibeaver.anibeaver.core.datastructures.TagType
@@ -11,6 +14,21 @@ object TagsController {
     private var nextId = 1L
     private val _tags = mutableStateListOf<Tag>()
     val tags: SnapshotStateList<Tag> get() = _tags
+    private val cacheOnlyIds = mutableSetOf<Int>()
+    internal var restoreRevision by mutableStateOf<String?>(null)
+        private set
+
+    internal fun isCacheOnly(id: Int): Boolean = id in cacheOnlyIds
+
+    internal fun markPersisted(id: Int) {
+        cacheOnlyIds.remove(id)
+    }
+
+    internal fun replaceWithPersisted(tags: List<Tag>, revision: String?) {
+        clear()
+        addAllTags(tags)
+        restoreRevision = revision
+    }
 
     init {
         // Tags are loaded from the database via AppViewModel.loadTags()
@@ -34,6 +52,8 @@ object TagsController {
         val assignedId = idOverride ?: reserveId()
         if (idOverride != null) {
             nextId = maxOf(nextId, idOverride.toLong() + 1)
+        } else {
+            cacheOnlyIds.add(assignedId)
         }
         val tag = Tag(name, color, type, assignedId)
         _tags.add(tag)
@@ -55,13 +75,16 @@ object TagsController {
     }
 
     fun removeTagById(id: Int) {
+        cacheOnlyIds.remove(id)
         _tags.removeAll { it.id == id }
         debugPrint()
     }
 
     fun clear() {
+        cacheOnlyIds.clear()
         _tags.clear()
         nextId = 1L
+        restoreRevision = null
     }
 
     fun updateTag(id: Int, name: String, color: String, type: TagType) {

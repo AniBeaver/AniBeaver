@@ -13,6 +13,8 @@ import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.Dispatchers
 import org.anibeaver.anibeaver.core.LibraryRestoreSummary
 import org.anibeaver.anibeaver.db.RecoveryBackupFailedException
+import org.anibeaver.anibeaver.ui.components.DialogPopupHost
+import org.anibeaver.anibeaver.ui.components.DialogState
 import org.anibeaver.anibeaver.ui.theme.AniBeaverTheme
 import org.jetbrains.skia.Surface
 import kotlin.test.Test
@@ -70,9 +72,24 @@ class LibraryRestoreDialogTest {
             assertEquals(listOf(true, true, false), dialog.confirmed)
         }
 
+    @Test
+    fun committedRestoreWithRefreshFailureClosesPreviewAndShowsReopenNotice() =
+        Preview(outcome = LibraryRestoreOutcome("/fixture/recovery.json", refreshFailed = true)).use { dialog ->
+            dialog.click("Replace Library")
+            assertTrue(dialog.texts.none { it == "Replace Library" })
+            assertTrue(dialog.texts.any { it.contains("Library restored, but the view could not be refreshed.") })
+            assertTrue(dialog.texts.any { it.contains("Close and reopen AniBeaver") })
+            assertTrue(dialog.texts.any { it.contains("Recovery backup: /fixture/recovery.json") })
+            assertTrue(dialog.texts.any { it == "Open Folder" })
+        }
+
     private fun withDialog(block: (Preview) -> Unit) = Preview().use(block)
 
-    private class Preview(unavailableReason: String? = null, recoveryFails: Boolean = false) : AutoCloseable {
+    private class Preview(
+        unavailableReason: String? = null,
+        recoveryFails: Boolean = false,
+        outcome: LibraryRestoreOutcome = LibraryRestoreOutcome(null),
+    ) : AutoCloseable {
         val confirmed = mutableListOf<Boolean>()
         private val visible = mutableStateOf(true)
         private val owners = mutableListOf<SemanticsOwner>()
@@ -100,11 +117,11 @@ class LibraryRestoreDialogTest {
                         apply = { recovery ->
                             confirmed += recovery
                             if (recovery && recoveryFails) Result.failure(RecoveryBackupFailedException(IllegalStateException("Disk full")))
-                            else Result.success(null)
+                            else Result.success(outcome)
                         },
-                        onRestored = { visible.value = false },
                         onRestoreError = { throw AssertionError("Preview closed on a safe failure", it) },
                     )
+                    DialogPopupHost()
                 }
             }
             render()
@@ -124,8 +141,8 @@ class LibraryRestoreDialogTest {
             render()
         }
 
-        fun reopen() { visible.value = true; render() }
+        fun reopen() { DialogState.dismiss(); visible.value = true; render() }
         fun render() { repeat(5) { time += 16_000_000L; scene.render(surface.canvas.asComposeCanvas(), time) } }
-        override fun close() { scene.close(); surface.close() }
+        override fun close() { DialogState.dismiss(); scene.close(); surface.close() }
     }
 }

@@ -36,14 +36,15 @@ internal fun SettingsScreen(
     val coroutineScope = rememberCoroutineScope()
     val currentSettings = settingsStore.settings
     var showAniListLibrary by remember { mutableStateOf(false) }
-    if (showAniListLibrary) AniListLibraryDialog(viewModel) { showAniListLibrary = false }
+    if (showAniListLibrary && viewModel.libraryCacheAvailable) AniListLibraryDialog(viewModel) { showAniListLibrary = false }
 
     var restorePreview by remember { mutableStateOf<LibraryRestorePreview?>(null) }
     var inspectingRestore by remember { mutableStateOf(false) }
     var malPreview by remember { mutableStateOf<MalImportPreview?>(null) }
     var inspectingMal by remember { mutableStateOf(false) }
-    val canChooseImport = !inspectingRestore && restorePreview == null && !inspectingMal && malPreview == null
-    malPreview?.let { preview ->
+    val canChooseImport = viewModel.libraryCacheAvailable &&
+        !inspectingRestore && restorePreview == null && !inspectingMal && malPreview == null
+    malPreview?.takeIf { viewModel.libraryCacheAvailable }?.let { preview ->
         MalImportDialog(preview, onDismiss = { malPreview = null }, apply = viewModel::applyMalFile)
     }
     val recoveryUnavailableReason = ExportController.recoveryUnavailableReason
@@ -53,16 +54,6 @@ internal fun SettingsScreen(
             recoveryUnavailableReason = recoveryUnavailableReason,
             onDismiss = { restorePreview = null },
             apply = { recovery -> viewModel.applyLibraryRestore(preview, recovery) },
-            onRestored = { path ->
-                restorePreview = null
-                if (path == null) showAlert("Library restored.")
-                else showConfirmation(
-                    message = "Library restored.\n\nRecovery backup: $path",
-                    acceptText = "Open Folder",
-                    cancelText = "Close",
-                    onAccept = { FileController.openFileInExplorer(path) },
-                )
-            },
             onRestoreError = { error ->
                 restorePreview = null
                 showAlert("Restore failed.\n\n${error.message ?: "Unknown error"}")
@@ -115,7 +106,8 @@ internal fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Settings", style = Typography.headlineLarge)
-        OutlinedButton(onClick = { showAniListLibrary = true }) { Text("AniList sync") }
+        if (!viewModel.libraryCacheAvailable) Text(LIBRARY_REFRESH_REQUIRED)
+        OutlinedButton(enabled = viewModel.libraryCacheAvailable, onClick = { showAniListLibrary = true }) { Text("AniList sync") }
 
         SettingsSection("Library") {
             SettingsActions {
@@ -271,8 +263,11 @@ internal fun SettingsScreen(
 
         SettingsSection("Maintenance") {
             SettingsActions {
-                Button(onClick = {
-                    if (viewModel.entryController.entries.isEmpty()) {
+                Button(enabled = viewModel.libraryCacheAvailable, onClick = {
+                    val restoreRevision = TagsController.restoreRevision
+                    if (!viewModel.libraryCacheAvailable) {
+                        showAlert(LIBRARY_REFRESH_REQUIRED)
+                    } else if (viewModel.entryController.entries.isEmpty()) {
                         showAlert("No entries to delete.")
                     } else {
                         showConfirmation(
@@ -281,8 +276,7 @@ internal fun SettingsScreen(
                                 showConfirmation(
                                     message = "FINAL WARNING! All entries will be deleted!",
                                     onAccept = {
-                                        viewModel.deleteAllEntries()
-                                        showAlert("All entries deleted.")
+                                        viewModel.deleteAllEntries(restoreRevision)
                                     }
                                 )
                             }
@@ -333,8 +327,7 @@ internal fun LibraryRestoreFlow(
     summary: LibraryRestoreSummary,
     recoveryUnavailableReason: String?,
     onDismiss: () -> Unit,
-    apply: suspend (Boolean) -> Result<String?>,
-    onRestored: (String?) -> Unit,
+    apply: suspend (Boolean) -> Result<LibraryRestoreOutcome>,
     onRestoreError: (Throwable) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -352,7 +345,18 @@ internal fun LibraryRestoreFlow(
             safeFailure = null
             scope.launch {
                 try {
-                    apply(recovery).fold(onRestored) { error ->
+                    apply(recovery).fold({ outcome ->
+                        onDismiss()
+                        val path = outcome.recoveryPath
+                        val message = if (outcome.refreshFailed) LIBRARY_REFRESH_REQUIRED else "Library restored."
+                        if (path == null) showAlert(message)
+                        else showConfirmation(
+                            message = "$message\n\nRecovery backup: $path",
+                            acceptText = "Open Folder",
+                            cancelText = "Close",
+                            onAccept = { FileController.openFileInExplorer(path) },
+                        )
+                    }) { error ->
                         if (error is RecoveryBackupFailedException || error is RestoreRolledBackException) safeFailure = error.message
                         else onRestoreError(error)
                     }

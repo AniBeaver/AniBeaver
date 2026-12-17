@@ -22,6 +22,7 @@ import org.anibeaver.anibeaver.core.SettingsController
 import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.db.AppDatabase
+import org.anibeaver.anibeaver.db.TAG_CATALOG_REVISION_KEY
 import org.anibeaver.anibeaver.db.daos.TagDao
 import org.anibeaver.anibeaver.db.entities.toReference
 import org.anibeaver.anibeaver.db.getRoomDatabase
@@ -63,16 +64,16 @@ class AppViewModel(
     }
 
     private suspend fun loadTags() {
-        TagsController.clear()
         val tags = tagDao.getAllTags()
-        TagsController.addAllTags(tags.map { tag ->
+        val revision = animeDao.trackingRevision(TAG_CATALOG_REVISION_KEY)
+        TagsController.replaceWithPersisted(tags.map { tag ->
             Tag(
                 name = tag.name,
                 color = tag.color,
                 type = tag.type,
                 id = tag.id
             )
-        })
+        }, revision)
     }
 
     private suspend fun getAnimeEntries() {

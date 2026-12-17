@@ -25,6 +25,7 @@ import org.anibeaver.anibeaver.ui.CommandPalette
 import org.anibeaver.anibeaver.ui.EditorSaveResult
 import org.anibeaver.anibeaver.ui.EntriesScreen
 import org.anibeaver.anibeaver.ui.InfoScreen
+import org.anibeaver.anibeaver.ui.LIBRARY_REFRESH_REQUIRED
 import org.anibeaver.anibeaver.ui.PaletteAction
 import org.anibeaver.anibeaver.ui.SettingsScreen
 import org.anibeaver.anibeaver.ui.commandPaletteShortcutModifier
@@ -32,6 +33,7 @@ import org.anibeaver.anibeaver.ui.components.DialogPopupHost
 import org.anibeaver.anibeaver.ui.components.DialogState
 import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchOverlay
 import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchSuggestion
+import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.layout.BottomNavBar
 import org.anibeaver.anibeaver.ui.layout.Sidebar
 import org.anibeaver.anibeaver.ui.modals.EditEntryPopup
@@ -91,6 +93,10 @@ fun App(
     }
 
     fun openEditor(forManga: Boolean, entryId: Int? = null, initial: EntryData? = null) {
+        if (!sharedAnimeViewModel.libraryCacheAvailable) {
+            showAlert(LIBRARY_REFRESH_REQUIRED)
+            return
+        }
         editingEntryId = entryId
         editorBase = initial
         entryPopupForManga = forManga
@@ -98,6 +104,10 @@ fun App(
     }
 
     fun openQuickSearch(forManga: Boolean) {
+        if (!sharedAnimeViewModel.libraryCacheAvailable) {
+            showAlert(LIBRARY_REFRESH_REQUIRED)
+            return
+        }
         quickSearchForManga = forManga
         showQuickSearch = true
     }
@@ -108,7 +118,9 @@ fun App(
     AniBeaverTheme(darkTheme = darkTheme) {
         Scaffold(
             modifier = commandPaletteShortcutModifier(
-                enabled = !showCommandPalette && !showEntryPopup && !showQuickSearch && DialogState.currentDialog == null,
+                enabled = !showCommandPalette &&
+                    (!sharedAnimeViewModel.libraryCacheAvailable || (!showEntryPopup && !showQuickSearch)) &&
+                    DialogState.currentDialog == null,
                 onOpen = { showCommandPalette = true },
             ),
         ) { padding ->
@@ -192,7 +204,7 @@ fun App(
             }
 
             EditEntryPopup(
-                show = showEntryPopup,
+                show = showEntryPopup && sharedAnimeViewModel.libraryCacheAvailable,
                 onDismiss = { if (!editorSaving) closeEditor() },
                 onConfirm = { entryData ->
                     if (!editorSaving && editorSaveResult != EditorSaveResult.Conflict) {
@@ -216,7 +228,7 @@ fun App(
                 saveFailed = editorSaveResult == EditorSaveResult.Failed,
             )
 
-            if (showQuickSearch) {
+            if (showQuickSearch && sharedAnimeViewModel.libraryCacheAvailable) {
                 SearchOverlay(
                     type = if (quickSearchForManga) "MANGA" else "ANIME",
                     onDismiss = { showQuickSearch = false },

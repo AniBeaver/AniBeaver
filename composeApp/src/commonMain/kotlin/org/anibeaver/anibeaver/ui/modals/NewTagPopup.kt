@@ -23,7 +23,9 @@ fun NewTagPopup(
     initialTagName: String = "",
     initialHex: String = "#ffffff",
     initialType: TagType = TagType.GENRE,
-    excludedTypes: List<TagType> = emptyList()
+    excludedTypes: List<TagType> = emptyList(),
+    saving: Boolean = false,
+    saveFailed: Boolean = false,
 ) {
     var tagName by remember { mutableStateOf(initialTagName) }
     var tagHex by remember { mutableStateOf(initialHex.ifBlank { "#FFFFFF" }) }
@@ -73,6 +75,7 @@ fun NewTagPopup(
                     OutlinedTextField(
                         value = tagName,
                         onValueChange = { tagName = it },
+                        enabled = !saving,
                         singleLine = true,
                         label = { Text("Tag Name") },
                         modifier = Modifier.weight(1f),
@@ -80,7 +83,8 @@ fun NewTagPopup(
                     )
                     Spacer(Modifier.width(8.dp))
 
-                    SimpleDropdown(
+                    if (saving) Text(tagType.toString(), modifier = Modifier.weight(1f))
+                    else SimpleDropdown(
                         options = TagType.entries.filter { it !in excludedTypes },
                         selectedOption = tagType,
                         onOptionSelected = { tagType = it },
@@ -89,21 +93,26 @@ fun NewTagPopup(
                     )
                 }
 
-                ColorPicker(
-                    hex = tagHex,
-                    onHexChange = { tagHex = it },
-                    modifier = Modifier.fillMaxWidth()
-                )
+                if (!saving) {
+                    ColorPicker(
+                        hex = tagHex,
+                        onHexChange = { tagHex = it },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (saveFailed) {
+                    Text("The tag wasn’t saved. Your changes are still here; try again.")
+                }
 
             }
         },
         confirmButton = {
-            Button(onClick = { onConfirm(tagName, normalizedHex, tagType) }, enabled = isConfirmEnabled) {
-                Text("Confirm/Create/Apply")
+            Button(onClick = { if (!saving) onConfirm(tagName, normalizedHex, tagType) }, enabled = isConfirmEnabled && !saving) {
+                Text(if (saving) "Saving…" else "Confirm/Create/Apply")
             }
         },
         dismissButton = {
-            Button(onClick = onDismiss) {
+            Button(onClick = onDismiss, enabled = !saving) {
                 Text("Dismiss/Close")
             }
         }

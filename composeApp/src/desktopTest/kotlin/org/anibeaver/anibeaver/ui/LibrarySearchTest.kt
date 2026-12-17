@@ -127,8 +127,7 @@ internal fun withLibrary(vararg entries: EntryData, width: Int, density: Density
     }
 }
 
-internal class LibraryScene(width: Int, density: Density) : AutoCloseable {
-    val model = AnimeViewModel()
+internal class LibraryScene(width: Int, density: Density, val model: AnimeViewModel = AnimeViewModel()) : AutoCloseable {
     var forManga by mutableStateOf(false)
     private val owners = mutableListOf<SemanticsOwner>()
     private val scene = CanvasLayersComposeScene(

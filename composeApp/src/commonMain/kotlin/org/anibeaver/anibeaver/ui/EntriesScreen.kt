@@ -36,6 +36,7 @@ import org.anibeaver.anibeaver.db.canIncrementProgress
 import org.anibeaver.anibeaver.ui.components.CardGroup
 import org.anibeaver.anibeaver.ui.components.EntryCard
 import org.anibeaver.anibeaver.ui.components.basic.SimpleDropdown
+import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.showConfirmation
 import org.anibeaver.anibeaver.ui.modals.*
 import org.anibeaver.anibeaver.ui.theme.Typography
@@ -49,6 +50,10 @@ fun EntriesScreen(
     onAddFromAniList: () -> Unit,
     showAddActions: Boolean = true,
 ) {
+    if (!viewModel.libraryCacheAvailable) {
+        Text(LIBRARY_REFRESH_REQUIRED, Modifier.padding(16.dp))
+        return
+    }
     val quickProgress = remember(viewModel, forManga) { QuickProgressActions(viewModel) }
     val snackbar = remember(quickProgress) { SnackbarHostState() }
     val change = quickProgress.lastChange
@@ -76,6 +81,9 @@ fun EntriesScreen(
     var showFilter by remember { mutableStateOf(false) }
     var showNewTagPopupFromManage by remember { mutableStateOf(false) }
     var newTagTypeFromManage by remember { mutableStateOf(TagType.GENRE) }
+    var creatingTag by remember { mutableStateOf(false) }
+    var createTagFailed by remember { mutableStateOf(false) }
+    var createdTag by remember { mutableStateOf<Tag?>(null) }
     var sortBy by remember { mutableStateOf(SortingBy.Rating) }
     var sortOrder by remember { mutableStateOf(SortingType.Descending) }
     var groupByStatus by remember { mutableStateOf(true) }
@@ -100,12 +108,11 @@ fun EntriesScreen(
         val columns = max(1, ((gridWidth + cardSpacing) / (340.dp + cardSpacing)).toInt())
         val cardWidth = ((gridWidth - cardSpacing * (columns - 1)) / columns).coerceAtMost(440.dp)
 
-        fun showEntryPopup(id: Int?, alsoShowAutofillPopup: Boolean = false) { //id = null for empty
-            if (showEditEntryPopup) return
-            val initial = EntriesController.getEntryDataById(id)
-            if (id != null && initial == null) return
-            currentEditedEntryId = id
-            editorBase = initial
+        fun showEntryPopup(entry: Entry, alsoShowAutofillPopup: Boolean = false) {
+            if (showEditEntryPopup || !viewModel.libraryCacheAvailable) return
+            if (EntriesController.getEntryDataById(entry.id) !== entry.entryData) return
+            currentEditedEntryId = entry.id
+            editorBase = entry.entryData
             editorSaveResult = null
             showAutofillPopup = alsoShowAutofillPopup
             showEditEntryPopup = true
@@ -239,13 +246,16 @@ fun EntriesScreen(
             }
             ManageTagsModal(
                 show = showManageTags,
-                onDismiss = { showManageTags = false },
-                onConfirm = { showManageTags = false },
+                onDismiss = { showManageTags = false; createdTag = null },
+                onConfirm = { showManageTags = false; createdTag = null },
                 onCreateTag = { tagType ->
+                    createTagFailed = false
+                    createdTag = null
                     newTagTypeFromManage = tagType
                     showNewTagPopupFromManage = true
                 },
-                viewModel = viewModel
+                viewModel = viewModel,
+                createdTag = createdTag,
             )
 
             FilterPopup(
@@ -260,13 +270,25 @@ fun EntriesScreen(
             )
             NewTagPopup(
                 show = showNewTagPopupFromManage,
-                onDismiss = { showNewTagPopupFromManage = false },
+                onDismiss = { if (!creatingTag) showNewTagPopupFromManage = false },
                 onConfirm = { name, color, type ->
-                    viewModel.addStandaloneTag(name, color, type)
-                    showNewTagPopupFromManage = false
+                    if (!creatingTag) {
+                        creatingTag = true
+                        createTagFailed = false
+                        viewModel.addStandaloneTag(name, color, type) { saved ->
+                            creatingTag = false
+                            createTagFailed = saved == null
+                            if (saved != null) {
+                                createdTag = saved
+                                showNewTagPopupFromManage = false
+                            }
+                        }
+                    }
                 },
                 initialType = newTagTypeFromManage,
-                excludedTypes = if (forManga) listOf(TagType.STUDIO) else listOf(TagType.AUTHOR)
+                excludedTypes = if (forManga) listOf(TagType.STUDIO) else listOf(TagType.AUTHOR),
+                saving = creatingTag,
+                saveFailed = createTagFailed,
             )
 
             Spacer(Modifier.height(8.dp))
@@ -281,13 +303,19 @@ fun EntriesScreen(
                     columns = columns,
                     cardWidth = cardWidth,
                     cardSpacing = cardSpacing,
-                    onEdit = { entryId -> showEntryPopup(entryId) },
-                    onDelete = { entryId ->
-                        val entryName = EntriesController.getEntryDataById(entryId)?.title ?: "this entry"
-                        showConfirmation(
-                            message = "Delete \"$entryName\"?", onAccept = {
-                                viewModel.deleteAnimeEntry(entryId)
-                            })
+                    onEdit = { entry -> showEntryPopup(entry) },
+                    onDelete = { entry ->
+                        val rendered = entry.entryData
+                        val revision = rendered.trackingRevision
+                        when {
+                            !viewModel.libraryCacheAvailable -> showAlert(LIBRARY_REFRESH_REQUIRED)
+                            revision == null || EntriesController.getEntryDataById(entry.id) !== rendered ->
+                                showAlert(ENTRY_DELETE_CHANGED)
+                            else -> showConfirmation(
+                                message = "Delete \"${rendered.title ?: "this entry"}\"?",
+                                onAccept = { viewModel.deleteAnimeEntry(entry.id, revision) },
+                            )
+                        }
                     },
                     groupByStatus = groupByStatus,
                     searching = query.isNotEmpty(),
@@ -438,8 +466,8 @@ private fun EntryGrid(
     cardSpacing: Dp,
     groupByStatus: Boolean,
     searching: Boolean,
-    onEdit: (Int) -> Unit,
-    onDelete: (Int) -> Unit,
+    onEdit: (Entry) -> Unit,
+    onDelete: (Entry) -> Unit,
     quickProgress: QuickProgressActions,
     filterState: AnimeFilterState,
     forManga: Boolean
@@ -476,11 +504,11 @@ private fun EntryGrid(
                         horizontalArrangement = Arrangement.spacedBy(cardSpacing),
                     ) {
                         rowEntries.forEach { entry ->
-                            key(entry.id) {
+                            key(entry.id, entry.entryData.trackingRevision) {
                                 EntryCard(
                                     entry = entry,
-                                    onEdit = { onEdit(entry.id) },
-                                    onDelete = { onDelete(entry.id) },
+                                    onEdit = { onEdit(entry) },
+                                    onDelete = { onDelete(entry) },
                                     forManga = forManga,
                                     cardWidth = cardWidth,
                                     progressActions = {

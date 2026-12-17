@@ -1,9 +1,15 @@
 package org.anibeaver.anibeaver.ui
 
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.vinceglb.filekit.absolutePath
 import androidx.room.RoomDatabase
+import androidx.room.immediateTransaction
+import androidx.room.useWriterConnection
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,9 +27,11 @@ import org.anibeaver.anibeaver.core.TagsController
 import org.anibeaver.anibeaver.core.datastructures.EntryData
 import org.anibeaver.anibeaver.core.datastructures.FilterData
 import org.anibeaver.anibeaver.core.datastructures.Status
+import org.anibeaver.anibeaver.core.datastructures.Tag
 import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.core.datastructures.withTagMembership
 import org.anibeaver.anibeaver.db.AppDatabase
+import org.anibeaver.anibeaver.db.TAG_CATALOG_REVISION_KEY
 import org.anibeaver.anibeaver.core.imports.MalExport
 import org.anibeaver.anibeaver.db.MalImportPreview
 import org.anibeaver.anibeaver.db.appendMalImport
@@ -60,6 +68,12 @@ internal val libraryWriteLock = Mutex()
 
 internal enum class EditorSaveResult { Saved, Conflict, Failed }
 
+internal data class LibraryRestoreOutcome(val recoveryPath: String?, val refreshFailed: Boolean = false)
+
+internal const val LIBRARY_REFRESH_REQUIRED =
+    "Library restored, but the view could not be refreshed. Close and reopen AniBeaver to load the restored library."
+internal const val ENTRY_DELETE_CHANGED = "This entry changed. Reopen Delete from the current entry to try again."
+
 class AnimeViewModel(
 ) : ViewModel(), KoinComponent {
     private val databaseBuilder: RoomDatabase.Builder<AppDatabase> by inject()
@@ -69,9 +83,15 @@ class AnimeViewModel(
     private val referenceDao = database.referenceDao()
     private val artworkRestoreLock = libraryWriteLock
 
+    internal var libraryCacheAvailable by mutableStateOf(true)
+        private set
+
     internal suspend fun entryTrackingRevision(entryId: Int) = animeDao.trackingRevision(progressKey(entryId, null))
 
-    internal suspend fun <T> withLibraryWrite(block: suspend () -> T): T = libraryWriteLock.withLock { block() }
+    internal suspend fun <T> withLibraryWrite(block: suspend () -> T): T = libraryWriteLock.withLock {
+        check(libraryCacheAvailable) { LIBRARY_REFRESH_REQUIRED }
+        block()
+    }
 
     val entryController = EntriesController
 
@@ -136,7 +156,10 @@ class AnimeViewModel(
             }
         },
     ) {
-        editLibrary {
+        editLibrary(onUnavailable = {
+            onComplete(EditorSaveResult.Failed)
+            showAlert(LIBRARY_REFRESH_REQUIRED)
+        }) {
             val allTagIds = (entryData.tagIds + entryData.studioIds + entryData.authorIds + entryData.genreIds).distinct()
             val currentData = allTagIds.fold(entryData) { draft, id ->
                 draft.withTagMembership(id, TagsController.tags.firstOrNull { it.id == id }?.type)
@@ -198,6 +221,7 @@ class AnimeViewModel(
                 return@editLibrary
             }
 
+            tagsToUpsert.forEach { TagsController.markPersisted(it.id) }
             EntriesController.updateEntry(saved.id, currentData.copy(
                 trackingRevision = saved.revision, references = saved.references.map(ReferenceEntity::toReference),
             ))
@@ -206,70 +230,90 @@ class AnimeViewModel(
         }
     }
 
-    fun deleteAnimeEntry(entryId: Int?) {
-        if (entryId == null) return
-
+    internal fun deleteAnimeEntry(entryId: Int, expectedRevision: String) {
         editLibrary {
-            animeDao.deleteById(entryId.toLong())
-            EntriesController.deleteEntry(entryId)
-        }
-    }
-
-    fun addStandaloneTag(name: String, color: String, type: TagType) {
-        editLibrary {
-            try {
-                createStandaloneTag(tagDao, name, color, type)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                showAlert("Could not save the tag. Please try again.")
-            }
-        }
-    }
-
-    fun deleteTag(tagId: Int) {
-        editLibrary {
-            try {
-                tagDao.deleteTagById(tagId)
-                TagsController.removeTagById(tagId)
-                EntriesController.applyTagMembershipChange(tagId, null)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                showAlert("Could not delete the tag.")
-            }
-        }
-    }
-
-    fun updateTag(tagId: Int, name: String? = null, color: String? = null, type: TagType? = null, onComplete: () -> Unit = {}) {
-        editLibrary {
-            try {
-                val existing = TagsController.tags.firstOrNull { it.id == tagId } ?: return@editLibrary
-                val updated = existing.copy(name = name ?: existing.name, color = color ?: existing.color, type = type ?: existing.type)
-                if (tagDao.updateTagDetails(tagId, updated.name, updated.color, updated.type) == 0) {
-                    tagDao.insertTag(TagEntity(tagId, updated.name, updated.color, updated.type))
+            val deleted = try {
+                withContext(NonCancellable) {
+                    database.useWriterConnection { writer -> writer.immediateTransaction {
+                        if (entryTrackingRevision(entryId) != expectedRevision) return@immediateTransaction false
+                        animeDao.deleteById(entryId.toLong())
+                        true
+                    } }.also { if (it) EntriesController.deleteEntry(entryId) }
                 }
-                TagsController.updateTag(tagId, updated.name, updated.color, updated.type)
-                if (existing.type != updated.type) EntriesController.applyTagMembershipChange(tagId, updated.type)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
-                showAlert("Could not update the tag.")
-            } finally {
-                onComplete()
+                showAlert("Could not delete the entry.")
+                return@editLibrary
+            }
+            if (!deleted) showAlert(ENTRY_DELETE_CHANGED)
+        }
+    }
+
+    internal fun addStandaloneTag(name: String, color: String, type: TagType, onComplete: (Tag?) -> Unit) {
+        editLibrary(onUnavailable = { onComplete(null) }) {
+            val saved = try {
+                withContext(NonCancellable) { createStandaloneTag(tagDao, name, color, type) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                null
+            }
+            onComplete(saved)
+        }
+    }
+
+    internal fun writeManagedTag(change: ManagedTagChange, onComplete: (ManagedTagWriteResult) -> Unit) {
+        editLibrary(onUnavailable = { onComplete(ManagedTagWriteResult.TagChanged) }) {
+            val result = try {
+                if (!change.target.isCurrent()) {
+                    ManagedTagWriteResult.TagChanged
+                } else {
+                    database.useWriterConnection { writer -> writer.immediateTransaction {
+                        if (animeDao.trackingRevision(TAG_CATALOG_REVISION_KEY) != change.target.restoreRevision) {
+                            ManagedTagWriteResult.TagChanged
+                        } else {
+                            applyManagedTagChange(tagDao, change)
+                        }
+                    } }.also { if (it == ManagedTagWriteResult.Applied) change.publish() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                ManagedTagWriteResult.Failed
+            }
+            onComplete(result)
+        }
+    }
+
+    internal fun deleteAllEntries(expectedRestoreRevision: String?) {
+        editLibrary {
+            val deleted = try {
+                withContext(NonCancellable) {
+                    database.useWriterConnection { writer -> writer.immediateTransaction {
+                        if (animeDao.trackingRevision(TAG_CATALOG_REVISION_KEY) != expectedRestoreRevision) {
+                            return@immediateTransaction false
+                        }
+                        animeDao.deleteAll()
+                        true
+                    } }.also { if (it) EntriesController.clearAllEntries() }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                showAlert("Could not delete the entries.")
+                return@editLibrary
+            }
+            showAlert(if (deleted) "All entries deleted." else "The library changed. Review it before deleting all entries.")
+        }
+    }
+
+    private fun editLibrary(onUnavailable: () -> Unit = { showAlert(LIBRARY_REFRESH_REQUIRED) }, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            artworkRestoreLock.withLock {
+                if (libraryCacheAvailable) block() else onUnavailable()
             }
         }
-    }
-
-    fun deleteAllEntries() {
-        editLibrary {
-            animeDao.deleteAll()
-            EntriesController.clearAllEntries()
-        }
-    }
-
-    private fun editLibrary(block: suspend () -> Unit) {
-        viewModelScope.launch { artworkRestoreLock.withLock { block() } }
     }
 
     suspend fun exportEntries(): String? {
@@ -290,19 +334,38 @@ class AnimeViewModel(
 
     internal suspend fun inspectLibraryRestore() = ExportController.inspectRestoreFile()
 
-    internal suspend fun applyLibraryRestore(preview: LibraryRestorePreview, createRecoveryBackup: Boolean): Result<String?> {
+    internal suspend fun applyLibraryRestore(
+        preview: LibraryRestorePreview,
+        createRecoveryBackup: Boolean,
+        beforePublish: () -> Unit = {},
+    ): Result<LibraryRestoreOutcome> {
         return try {
-            val recovery = artworkRestoreLock.withLock {
-                val path = database.applyLibraryRestore(
-                    preview,
-                    recoveryBackup = if (createRecoveryBackup) ExportController::createRecoveryBackup else null,
-                    imagesDir = if (supportsPortableArtwork) ({ Path.of(ImageController.imagesDir.absolutePath()) }) else null,
-                )
-                EntriesController.clearAllEntries()
-                reloadTagsAndEntries()
-                path
+            val outcome = artworkRestoreLock.withLock {
+                check(libraryCacheAvailable) { LIBRARY_REFRESH_REQUIRED }
+                // A queued restore can still be cancelled before acquiring the lock. Once started,
+                // leaving Settings must not separate the commit from publication of the replacement.
+                withContext(NonCancellable) {
+                    val path = database.applyLibraryRestore(
+                        preview,
+                        recoveryBackup = if (createRecoveryBackup) ExportController::createRecoveryBackup else null,
+                        imagesDir = if (supportsPortableArtwork) ({ Path.of(ImageController.imagesDir.absolutePath()) }) else null,
+                    )
+                    // The replacement is durable here. Any post-commit state changes belong before reload.
+                    try {
+                        reloadTagsAndEntries(beforePublish = beforePublish)
+                        LibraryRestoreOutcome(path)
+                    } catch (_: Exception) {
+                        // Don't leave stale actions enabled if the restore caller has already left Settings.
+                        Snapshot.withMutableSnapshot {
+                            libraryCacheAvailable = false
+                            EntriesController.clearAllEntries()
+                            TagsController.clear()
+                        }
+                        LibraryRestoreOutcome(path, refreshFailed = true)
+                    }
+                }
             }
-            Result.success(recovery)
+            Result.success(outcome)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -329,7 +392,7 @@ class AnimeViewModel(
         }
     }
 
-    internal suspend fun importAniListAnime(rows: List<AniListImportRow>): Int = artworkRestoreLock.withLock {
+    internal suspend fun importAniListAnime(rows: List<AniListImportRow>): Int = withLibraryWrite {
         val added = database.appendAniListAnime(rows)
         if (added > 0) reloadTagsAndEntries(refreshTags = false)
         added
@@ -355,7 +418,7 @@ class AnimeViewModel(
 
     internal suspend fun previewLinkedAniListSeasons(snapshot: AniListWatchlistSnapshot) = database.previewAniListPull(snapshot)
 
-    internal suspend fun pullLinkedAniListSeasons(selections: List<AniListPullSelection>) = artworkRestoreLock.withLock {
+    internal suspend fun pullLinkedAniListSeasons(selections: List<AniListPullSelection>) = withLibraryWrite {
         val result = database.applyAniListPull(selections)
         for ((entryId, references) in result.updatedReferences) {
             val entry = EntriesController.getEntryDataById(entryId) ?: continue
@@ -366,59 +429,54 @@ class AnimeViewModel(
         result
     }
 
-    private suspend fun reloadTagsAndEntries(refreshTags: Boolean = true) {
-        if (refreshTags) TagsController.clear()
-        val tags = tagDao.getAllTags()
-        TagsController.addAllTags(tags.map { tag ->
-            org.anibeaver.anibeaver.core.datastructures.Tag(
-                name = tag.name,
-                color = tag.color,
-                type = tag.type,
-                id = tag.id
-            )
-        })
+    private suspend fun reloadTagsAndEntries(refreshTags: Boolean = true, beforePublish: () -> Unit = {}) {
+        val tags = tagDao.getAllTags().map { Tag(it.name, it.color, it.type, it.id) }
+        val revision = if (refreshTags) animeDao.trackingRevision(TAG_CATALOG_REVISION_KEY) else null
 
         val entryRelations = tagDao.getEntriesWithTags()
         val tagsByEntry = entryRelations.associateBy { it.entry.id }
         val entries = animeDao.getAll()
 
-        for (entry in entries) {
-            if (EntriesController.entries.any { it.id == entry.id }) continue
+        val cachedEntryIds = if (refreshTags) emptySet() else EntriesController.entries.map { it.id }.toSet()
+        val loadedEntries = entries.filter { it.id !in cachedEntryIds }.map { entry ->
             val relation = tagsByEntry[entry.id]
             val references = referenceDao.getByEntryId(entry.id).map(ReferenceEntity::toReference)
-            EntriesController.addEntry(
-                entry.id,
-                EntryData(
-                    title = entry.animeName,
-                    releaseYear = entry.releaseYear,
-                    studioIds = relation?.tagsByType(TagType.STUDIO)
-                        ?.map { it.id } ?: emptyList(),
-                    authorIds = relation?.tagsByType(TagType.AUTHOR)
-                        ?.map { it.id } ?: emptyList(),
-                    genreIds = relation?.tagsByType(TagType.GENRE)
-                        ?.map { it.id } ?: emptyList(),
-                    description = entry.description,
-                    rating = entry.rating,
-                    status = Status.fromId(entry.status) ?: EntryData().status,
-                    releasingEvery = org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule.fromId(entry.releasingEvery)
-                        ?: EntryData().releasingEvery,
-                    tagIds = emptyList(),
-                    coverArt = org.anibeaver.anibeaver.core.datastructures.Art(
-                        source = entry.coverArtSource,
-                        localPath = entry.coverArtLocalPath
-                    ),
-                    bannerArt = org.anibeaver.anibeaver.core.datastructures.Art(
-                        source = entry.bannerArtSource,
-                        localPath = entry.bannerArtLocalPath
-                    ),
-                    episodesTotal = entry.episodesTotal,
-                    episodesProgress = entry.episodesProgress,
-                    rewatches = entry.rewatches,
-                    type = org.anibeaver.anibeaver.core.datastructures.EntryType.fromId(entry.type) ?: EntryData().type,
-                    references = references,
-                    trackingRevision = entryTrackingRevision(entry.id),
-                )
+            entry.id to EntryData(
+                title = entry.animeName,
+                releaseYear = entry.releaseYear,
+                studioIds = relation?.tagsByType(TagType.STUDIO)?.map { it.id }.orEmpty(),
+                authorIds = relation?.tagsByType(TagType.AUTHOR)?.map { it.id }.orEmpty(),
+                genreIds = relation?.tagsByType(TagType.GENRE)?.map { it.id }.orEmpty(),
+                description = entry.description,
+                rating = entry.rating,
+                status = Status.fromId(entry.status) ?: EntryData().status,
+                releasingEvery = org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule.fromId(entry.releasingEvery)
+                    ?: EntryData().releasingEvery,
+                coverArt = org.anibeaver.anibeaver.core.datastructures.Art(
+                    source = entry.coverArtSource,
+                    localPath = entry.coverArtLocalPath,
+                ),
+                bannerArt = org.anibeaver.anibeaver.core.datastructures.Art(
+                    source = entry.bannerArtSource,
+                    localPath = entry.bannerArtLocalPath,
+                ),
+                episodesTotal = entry.episodesTotal,
+                episodesProgress = entry.episodesProgress,
+                rewatches = entry.rewatches,
+                type = org.anibeaver.anibeaver.core.datastructures.EntryType.fromId(entry.type) ?: EntryData().type,
+                references = references,
+                trackingRevision = entryTrackingRevision(entry.id),
             )
+        }
+        beforePublish()
+        Snapshot.withMutableSnapshot {
+            if (refreshTags) {
+                EntriesController.clearAllEntries()
+                TagsController.replaceWithPersisted(tags, revision)
+            } else {
+                TagsController.addAllTags(tags)
+            }
+            for ((id, entry) in loadedEntries) EntriesController.addEntry(id, entry)
         }
     }
 }
