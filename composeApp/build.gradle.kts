@@ -206,6 +206,10 @@ compose.desktop {
             packageVersion = "0.4.0"
 
             modules("java.instrument", "java.management", "jdk.unsupported")
+            if (os.contains("linux")) {
+                // The FileKit XDG portal's Unix socket authentication needs UnixSystem.
+                modules("jdk.security.auth")
+            }
 
             windows {
                 menuGroup = "AniBeaver"
