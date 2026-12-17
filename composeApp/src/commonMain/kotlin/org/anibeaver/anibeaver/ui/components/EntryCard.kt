@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -77,6 +78,8 @@ fun RatingText(
     Text(
         if (useTiers) ratingText else "$ratingText★",
         fontSize = fontSize,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
         color = ratingColor,
         modifier = modifier
     )
@@ -210,7 +213,7 @@ fun EntryCard(
     Card(shape = RoundedCornerShape(6.dp)) {
         Box(
             modifier = Modifier
-                .height(160.dp)
+                .height(180.dp)
                 .width(cardWidth)
         ) {
             BannerBackground(
@@ -231,8 +234,8 @@ fun EntryCard(
                 ) {
                     Text(
                         name,
-                        maxLines = 1,
-                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
                         fontSize = 18.sp,
                         color = Color.White,
                         modifier = Modifier
@@ -242,12 +245,12 @@ fun EntryCard(
 
                     RatingText(
                         rating = entry.entryData.rating,
-                        modifier = Modifier.padding(end = 4.dp, top = 3.dp)
+                        modifier = Modifier.widthIn(max = cardWidth / 3).padding(end = 4.dp, top = 3.dp)
                     )
                 }
 
                 Row(
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxWidth().weight(1f),
                     verticalAlignment = Alignment.Top
                 ) {
                     Spacer(modifier = Modifier.width(6.dp))
@@ -255,8 +258,10 @@ fun EntryCard(
                     EntryCardCover(
                         art = entry.entryData.coverArt,
                         modifier = Modifier
-                            .size(width = 62.dp, height = 94.dp)
-                            .padding(top = 6.dp),
+                            .padding(top = 6.dp)
+                            .width(62.dp)
+                            .heightIn(max = 88.dp)
+                            .fillMaxHeight(),
                     )
 
                     Spacer(modifier = Modifier.width(12.dp))
@@ -267,7 +272,8 @@ fun EntryCard(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .verticalScroll(scrollState),
+                                .verticalScroll(scrollState)
+                                .padding(end = if (scrollState.canScrollForward || scrollState.canScrollBackward) 8.dp else 4.dp),
                             verticalArrangement = Arrangement.Top
                         ) {
                             val year = entry.entryData.releaseYear.trim().takeIf { it.isNotEmpty() }
@@ -285,8 +291,8 @@ fun EntryCard(
                                     .joinToString(" • "),
                                 fontSize = 11.sp,
                                 color = Color.White.copy(alpha = 0.9f),
-                                maxLines = 1,
-                                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
 
                             TagChipRow("Genres", genreTags)
@@ -299,8 +305,8 @@ fun EntryCard(
                                     description,
                                     fontSize = 11.sp,
                                     color = Color.White.copy(alpha = 0.7f),
-                                    maxLines = 1,
-                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis
+                                    maxLines = 3,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -321,43 +327,24 @@ fun EntryCard(
                         )
                     }
 
-                    Spacer(modifier = Modifier.width(4.dp))
-
                     Column(
+                        modifier = Modifier.padding(start = 4.dp, top = 4.dp, end = 4.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp),
-                        horizontalAlignment = Alignment.End,
-                        modifier = Modifier.padding(top = 4.dp)
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Button(
-                            onClick = onEdit,
-                            modifier = Modifier.size(28.dp),
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Edit,
-                                contentDescription = "Edit",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Button(
-                            onClick = onDelete,
-                            modifier = Modifier.size(28.dp),
-                            contentPadding = PaddingValues(0.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Delete,
-                                contentDescription = "Delete",
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
+                        EntryCardIconButton(onEdit, Icons.Default.Edit, "Edit")
+                        EntryCardIconButton(onDelete, Icons.Default.Delete, "Delete")
+                        progressActions?.invoke()
                     }
                 }
             }
         }
-        if (progressActions != null) {
-            Box(Modifier.width(cardWidth).padding(horizontal = 10.dp, vertical = 2.dp)) {
-                progressActions()
-            }
-        }
+    }
+}
+
+@Composable
+private fun EntryCardIconButton(onClick: () -> Unit, icon: androidx.compose.ui.graphics.vector.ImageVector, label: String) {
+    Button(onClick = onClick, modifier = Modifier.size(32.dp), contentPadding = PaddingValues(0.dp)) {
+        Icon(icon, contentDescription = label, modifier = Modifier.size(16.dp))
     }
 }

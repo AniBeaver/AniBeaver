@@ -2,6 +2,8 @@ package org.anibeaver.anibeaver.ui.layout
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -45,28 +47,25 @@ fun Sidebar(
         containerColor = MaterialTheme.colorScheme.surfaceContainer,
         modifier = Modifier.zIndex(1f).fillMaxHeight()
     ) {
-        Column(
-            modifier = Modifier.fillMaxHeight().padding(top = 16.dp, bottom = 16.dp),
-            verticalArrangement = Arrangement.SpaceBetween,
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Image(
-                painter = painterResource(Res.drawable.abvr_icon),
-                contentDescription = null,
-                modifier = Modifier.size(60.dp)
-            )
-
+        SidebarFrame(footer = {
+            Column {
+                BottomSidebarEntries(
+                    navController,
+                    selectedDestination
+                ) { newDest -> selectedDestination = newDest }
+            }
+        }) { showDecoration ->
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.padding(bottom = 32.dp)
+                modifier = Modifier.padding(bottom = if (showDecoration) 32.dp else 0.dp)
             ) {
                 CenterSidebarEntries(
                     navController,
                     selectedDestination
                 ) { newDest -> selectedDestination = newDest }
 
-                Spacer(modifier = Modifier.height(20.dp))
+                if (showDecoration) Spacer(modifier = Modifier.height(20.dp))
 
                 val buttonsEnabled =
                     selectedDestination == Screens.Anime.name || selectedDestination == Screens.Manga.name
@@ -93,7 +92,7 @@ fun Sidebar(
                         modifier = Modifier.size(48.dp)
                     ) {
                         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                            Icon(Icons.Filled.Search, null, Modifier.size(14.dp).offset(y = (-6).dp))
+                            Icon(Icons.Filled.Search, "Add from AniList", Modifier.size(14.dp).offset(y = (-6).dp))
                             Icon(Icons.Filled.Add, null, Modifier.size(14.dp).offset(x = (-6).dp, y = 4.dp))
                             Icon(Icons.Filled.AutoAwesome, null, Modifier.size(14.dp).offset(x = 6.dp, y = 4.dp))
                         }
@@ -125,12 +124,43 @@ fun Sidebar(
                     }
                 }
             }
-            Column {
-                BottomSidebarEntries(
-                    navController,
-                    selectedDestination
-                ) { newDest -> selectedDestination = newDest }
+        }
+    }
+}
+
+@Composable
+private fun SidebarFrame(
+    footer: @Composable () -> Unit,
+    center: @Composable (showDecoration: Boolean) -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxHeight()) {
+        // Give short rails more room for actions instead of logo and gutters.
+        val showDecoration = maxHeight >= 320.dp
+        // Below the height of three rail items, a fixed two-item footer would
+        // leave too little room for a full center action. Scroll all items then.
+        val scrollWholeRail = maxHeight < 168.dp
+        val scroll = Modifier.verticalScroll(rememberScrollState())
+        Column(
+            modifier = Modifier.fillMaxHeight()
+                .padding(vertical = if (showDecoration) 16.dp else 0.dp)
+                .then(if (scrollWholeRail) scroll else Modifier),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (showDecoration) {
+                Image(
+                    painter = painterResource(Res.drawable.abvr_icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(60.dp)
+                )
             }
+            // Weight makes Column measure the footer before sizing this viewport.
+            Box(
+                modifier = if (scrollWholeRail) Modifier else Modifier.weight(1f).then(scroll),
+                contentAlignment = Alignment.Center,
+            ) {
+                center(showDecoration)
+            }
+            footer()
         }
     }
 }

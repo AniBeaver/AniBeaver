@@ -1,7 +1,10 @@
 name: Desktop CI
 
 on:
+  # Topic branches use the PR matrix. Avoid queuing a second set of native runners.
   push:
+    branches: [main]
+    tags: ['**']
   pull_request:
   workflow_dispatch:
 

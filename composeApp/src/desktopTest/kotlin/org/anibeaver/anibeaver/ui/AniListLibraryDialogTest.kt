@@ -37,6 +37,42 @@ import kotlin.test.*
 
 class AniListLibraryDialogTest {
     @Test
+    fun defaultModeKeepsAccountControlsUnavailableEvenWithATransport() = withDialog(liveEnabled = false) { db, remote ->
+        assertText("Live sync is off by default. Account access requires an authorized AniList client and a launch with ANIBEAVER_ENABLE_ANILIST_SYNC=1.")
+        assertHidden("Use authorized account")
+        click("Preview sample data")
+        assertText("Linked season 1")
+        assertHidden("AniList access token")
+        click("Back")
+        assertHidden("Load AniList preview")
+        assertTrue(remote.operations.isEmpty())
+        assertEquals(listOf(1), db.getDao().getAll().map { it.id })
+    }
+
+    @Test
+    fun noTransportBeforeExplicitAccountLoad() = withDialog { _, remote ->
+        assertHidden("AniList access token")
+        assertTrue(remote.operations.isEmpty())
+        click("Preview sample data")
+        assertText("Linked season 1")
+        assertHidden("AniList access token")
+        assertTrue(remote.operations.isEmpty())
+        click("Back")
+        click("Use authorized account")
+        assertTrue(node("Load AniList preview").config.contains(SemanticsProperties.Disabled))
+        enterToken()
+        assertTrue(remote.operations.isEmpty())
+        click("Back")
+        click("Use authorized account")
+        assertTrue(node("Load AniList preview").config.contains(SemanticsProperties.Disabled))
+        enterToken()
+        click("Load AniList preview")
+        awaitText("Linked season review")
+        assertEquals(listOf("Viewer", "AnimeWatchlist"), remote.operations)
+        assertTrue(remote.mutations.isEmpty())
+    }
+
+    @Test
     fun previewGroupsIncomingOutgoingAndConflictingFieldsWithoutWriting() = withDialog { db, remote ->
         loadPreview()
         assertText("1 incoming · 1 outgoing · 1 conflict")
@@ -73,6 +109,16 @@ class AniListLibraryDialogTest {
     }
 
     @Test
+    fun explicitImportAddsMissingAnimeLocallyWithoutSendingChanges() = withDialog { db, remote ->
+        loadPreview()
+        assertEquals(listOf("Grouped anime"), db.getDao().getAll().map { it.animeName })
+        click("Import 1 new entries")
+        awaitText("Added 1 entries. Existing entries were not changed.")
+        assertEquals(setOf("Grouped anime", "Remote anime 103"), db.getDao().getAll().map { it.animeName }.toSet())
+        assertEquals(listOf("Viewer", "AnimeWatchlist"), remote.operations)
+    }
+
+    @Test
     fun confirmedConflictPublishesOnlyThatFieldAndRetainsTheRemainingReview() = withDialog { db, remote ->
         loadPreview()
         click("Grouped anime · Season B — Publish local progress")
@@ -98,7 +144,7 @@ class AniListLibraryDialogTest {
         assertEquals(listOf(null, 4), db.referenceDao().getByEntryId(1).map { it.progress })
     }
 
-    private fun withDialog(test: suspend DialogScene.(AppDatabase, WatchlistFixture) -> Unit) = runBlocking {
+    private fun withDialog(liveEnabled: Boolean = true, test: suspend DialogScene.(AppDatabase, WatchlistFixture) -> Unit) = runBlocking {
         val directory = Files.createTempDirectory("anibeaver-inbox-").toFile()
         val path = directory.resolve("library.db").absolutePath
         startKoin { modules(module { single<RoomDatabase.Builder<AppDatabase>> { Room.databaseBuilder<AppDatabase>(name = path) } }) }
@@ -109,7 +155,7 @@ class AniListLibraryDialogTest {
                 ReferenceEntity(entryId = 1, note = "", name = "Season B", anilistId = "102", orderIndex = 1, progress = 4, status = Status.Completed.id),
             ))
             val remote = WatchlistFixture()
-            DialogScene(AnimeViewModel(), AniListWatchlistClient(remote)).use { it.test(db, remote) }
+            DialogScene(AnimeViewModel(), AniListWatchlistClient(remote), liveEnabled).use { it.test(db, remote) }
         } finally {
             db.close()
             stopKoin()
@@ -117,7 +163,7 @@ class AniListLibraryDialogTest {
         }
     }
 
-    private class DialogScene(model: AnimeViewModel, client: AniListWatchlistClient) : AutoCloseable {
+    private class DialogScene(model: AnimeViewModel, client: AniListWatchlistClient, liveEnabled: Boolean) : AutoCloseable {
         private val owners = mutableListOf<SemanticsOwner>()
         private val scene = CanvasLayersComposeScene(size = IntSize(400, 520), density = Density(1f, 1.3f), coroutineContext = Dispatchers.Unconfined,
             platformContext = object : PlatformContext by PlatformContext.Empty {
@@ -132,17 +178,22 @@ class AniListLibraryDialogTest {
         private var time = 0L
 
         init {
-            scene.setContent { AniBeaverTheme(darkTheme = true) { AniListLibraryDialog(model, client) {} } }
+            scene.setContent { AniBeaverTheme(darkTheme = true) { AniListLibraryDialog(model, liveEnabled = liveEnabled, client = client) {} } }
             render()
         }
 
         suspend fun loadPreview() {
+            click("Use authorized account")
+            enterToken()
+            click("Load AniList preview")
+            awaitText("Linked season review")
+        }
+
+        fun enterToken() {
             val field = nodes(merged = true).single { it.config.contains(SemanticsActions.SetText) }
             assertTrue(field.config[SemanticsActions.RequestFocus].action!!.invoke())
             assertTrue(field.config[SemanticsActions.SetText].action!!.invoke(AnnotatedString("mock")))
             render()
-            click("Load AniList preview")
-            awaitText("Linked season review")
         }
 
         fun assertText(value: String) = assertTrue(nodes().any { it.hasLabel(value) }, "Text not found: $value")

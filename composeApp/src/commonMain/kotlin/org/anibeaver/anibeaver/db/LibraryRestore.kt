@@ -14,6 +14,9 @@ import org.anibeaver.anibeaver.db.entities.EntryTagEntity
 import java.nio.file.Files
 import java.nio.file.Path
 
+// Internal history, not exported. Existing libraries have no token until their first replacement.
+internal const val TAG_CATALOG_REVISION_KEY = "tag-catalog:restore"
+
 internal class RecoveryBackupFailedException(cause: Exception) :
     IllegalStateException("Recovery backup failed. The library was not replaced.\n${cause.message.orEmpty()}", cause)
 
@@ -84,5 +87,14 @@ private suspend fun AppDatabase.replaceLibrary(backup: ExportData) {
         val tagIds = (entry.genreTagIds + entry.studioTagIds + entry.authorTagIds).distinct()
         tagDao().upsertEntryTags(tagIds.map { EntryTagEntity(entry.id, it) })
         referenceDao().insertAll(referencesByEntry[entry.id].orEmpty())
+    }
+    // Keep the generation in the replacement transaction, even when every tag and link is identical.
+    useWriterConnection { writer ->
+        writer.usePrepared(
+            "INSERT OR REPLACE INTO TrackingRevision(targetKey, token) VALUES (?, lower(hex(randomblob(16))))"
+        ) { statement ->
+            statement.bindText(1, TAG_CATALOG_REVISION_KEY)
+            statement.step()
+        }
     }
 }

@@ -12,6 +12,7 @@ import androidx.compose.material3.windowsizeclass.WindowWidthSizeClass
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.navigation.NavBackStackEntry
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -24,12 +25,15 @@ import org.anibeaver.anibeaver.ui.CommandPalette
 import org.anibeaver.anibeaver.ui.EditorSaveResult
 import org.anibeaver.anibeaver.ui.EntriesScreen
 import org.anibeaver.anibeaver.ui.InfoScreen
+import org.anibeaver.anibeaver.ui.LIBRARY_REFRESH_REQUIRED
 import org.anibeaver.anibeaver.ui.PaletteAction
 import org.anibeaver.anibeaver.ui.SettingsScreen
 import org.anibeaver.anibeaver.ui.commandPaletteShortcutModifier
 import org.anibeaver.anibeaver.ui.components.DialogPopupHost
 import org.anibeaver.anibeaver.ui.components.DialogState
 import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchOverlay
+import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchSuggestion
+import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.layout.BottomNavBar
 import org.anibeaver.anibeaver.ui.layout.Sidebar
 import org.anibeaver.anibeaver.ui.modals.EditEntryPopup
@@ -73,8 +77,7 @@ fun App(
     var entryPopupForManga by remember { mutableStateOf(false) }
     var showQuickSearch by remember { mutableStateOf(false) }
     var quickSearchForManga by remember { mutableStateOf(false) }
-    var forceShowAutofill by remember { mutableStateOf(false) }
-    var alIdToPass by remember { mutableStateOf("") }
+    var quickAddSelection by remember { mutableStateOf<SearchSuggestion?>(null) }
     var showCommandPalette by remember { mutableStateOf(false) }
     var editingEntryId by remember { mutableStateOf<Int?>(null) }
     var editorBase by remember { mutableStateOf<EntryData?>(null) }
@@ -83,24 +86,41 @@ fun App(
 
     fun closeEditor() {
         showEntryPopup = false
-        forceShowAutofill = false
-        alIdToPass = ""
+        quickAddSelection = null
         editingEntryId = null
         editorBase = null
         editorSaveResult = null
     }
 
     fun openEditor(forManga: Boolean, entryId: Int? = null, initial: EntryData? = null) {
+        if (!sharedAnimeViewModel.libraryCacheAvailable) {
+            showAlert(LIBRARY_REFRESH_REQUIRED)
+            return
+        }
         editingEntryId = entryId
         editorBase = initial
         entryPopupForManga = forManga
         showEntryPopup = true
     }
 
+    fun openQuickSearch(forManga: Boolean) {
+        if (!sharedAnimeViewModel.libraryCacheAvailable) {
+            showAlert(LIBRARY_REFRESH_REQUIRED)
+            return
+        }
+        quickSearchForManga = forManga
+        showQuickSearch = true
+    }
+
+    // An outgoing toolbar can still be clicked while NavHost animates it away.
+    fun isCurrent(entry: NavBackStackEntry) = navController.currentBackStackEntry === entry
+
     AniBeaverTheme(darkTheme = darkTheme) {
         Scaffold(
             modifier = commandPaletteShortcutModifier(
-                enabled = !showCommandPalette && !showEntryPopup && !showQuickSearch && DialogState.currentDialog == null,
+                enabled = !showCommandPalette &&
+                    (!sharedAnimeViewModel.libraryCacheAvailable || (!showEntryPopup && !showQuickSearch)) &&
+                    DialogState.currentDialog == null,
                 onOpen = { showCommandPalette = true },
             ),
         ) { padding ->
@@ -109,10 +129,7 @@ fun App(
                     Sidebar(
                         navController,
                         onCreateEntry = { forManga -> openEditor(forManga) },
-                        onQuickSearch = { forManga, _ ->
-                            quickSearchForManga = forManga
-                            showQuickSearch = true
-                        }
+                        onQuickSearch = { forManga, _ -> openQuickSearch(forManga) }
                     )
                 }
 
@@ -137,22 +154,38 @@ fun App(
                                 slideOutOfContainer(
                                     AnimatedContentTransitionScope.SlideDirection.End, tween(700)
                                 )
-                            }, modifier = Modifier.fillMaxHeight(1f).verticalScroll(rememberScrollState())
+                            }, modifier = Modifier.fillMaxSize()
                         ) {
 //                            composable(route = Screens.Home.name) {
 //                                HomeScreen(navController, sharedAnimeViewModel)
 //                            }
-                            composable(route = Screens.Anime.name) {
-                                EntriesScreen(navController, forManga = false, viewModel = sharedAnimeViewModel)
+                            composable(route = Screens.Anime.name) { entry ->
+                                EntriesScreen(
+                                    forManga = false,
+                                    viewModel = sharedAnimeViewModel,
+                                    onAddManual = { if (isCurrent(entry)) openEditor(forManga = false) },
+                                    onAddFromAniList = { if (isCurrent(entry)) openQuickSearch(forManga = false) },
+                                    showAddActions = !showSidebar,
+                                )
                             }
-                            composable(route = Screens.Manga.name) {
-                                EntriesScreen(navController, forManga = true, viewModel = sharedAnimeViewModel)
+                            composable(route = Screens.Manga.name) { entry ->
+                                EntriesScreen(
+                                    forManga = true,
+                                    viewModel = sharedAnimeViewModel,
+                                    onAddManual = { if (isCurrent(entry)) openEditor(forManga = true) },
+                                    onAddFromAniList = { if (isCurrent(entry)) openQuickSearch(forManga = true) },
+                                    showAddActions = !showSidebar,
+                                )
                             }
                             composable(route = Screens.Info.name) {
-                                InfoScreen(paddingValues)
+                                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                    InfoScreen(paddingValues)
+                                }
                             }
                             composable(route = Screens.Settings.name) {
-                                SettingsScreen(sharedAnimeViewModel)
+                                Box(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+                                    SettingsScreen(sharedAnimeViewModel)
+                                }
                             }
 //                            composable(route = Screens.Account.name) {
 //                                AccountScreen(paddingValues, windowSizeClass)
@@ -171,7 +204,7 @@ fun App(
             }
 
             EditEntryPopup(
-                show = showEntryPopup,
+                show = showEntryPopup && sharedAnimeViewModel.libraryCacheAvailable,
                 onDismiss = { if (!editorSaving) closeEditor() },
                 onConfirm = { entryData ->
                     if (!editorSaving && editorSaveResult != EditorSaveResult.Conflict) {
@@ -185,8 +218,9 @@ fun App(
                         }
                     }
                 },
-                forceShowAutofillPopup = forceShowAutofill,
-                alIdToBePassed = alIdToPass,
+                forceShowAutofillPopup = quickAddSelection != null,
+                alIdToBePassed = quickAddSelection?.id.orEmpty(),
+                aniListSearchTitle = quickAddSelection?.title,
                 initialValues = editorBase,
                 forManga = entryPopupForManga,
                 saving = editorSaving,
@@ -194,14 +228,13 @@ fun App(
                 saveFailed = editorSaveResult == EditorSaveResult.Failed,
             )
 
-            if (showQuickSearch) {
+            if (showQuickSearch && sharedAnimeViewModel.libraryCacheAvailable) {
                 SearchOverlay(
                     type = if (quickSearchForManga) "MANGA" else "ANIME",
                     onDismiss = { showQuickSearch = false },
-                    onSelect = { id, _ ->
+                    onSelect = { id, title ->
                         showQuickSearch = false
-                        alIdToPass = id
-                        forceShowAutofill = true
+                        quickAddSelection = SearchSuggestion(id, title)
                         openEditor(quickSearchForManga)
                     }
                 )

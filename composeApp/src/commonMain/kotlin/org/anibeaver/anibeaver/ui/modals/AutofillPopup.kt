@@ -2,128 +2,110 @@ package org.anibeaver.anibeaver.ui.modals
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import org.anibeaver.anibeaver.core.AutofillController
 import org.anibeaver.anibeaver.core.ParsedAutofillData
-import org.anibeaver.anibeaver.core.datastructures.AutofillResultSelection
-import org.anibeaver.anibeaver.core.datastructures.Reference
-import org.anibeaver.anibeaver.core.datastructures.ReleaseSchedule
-import org.anibeaver.anibeaver.ui.components.anilist_searchbar.SearchOverlay
-import org.anibeaver.anibeaver.ui.components.references.ReferenceRow
-import org.anibeaver.anibeaver.ui.components.references.SeasonTrackingFields
+import org.anibeaver.anibeaver.core.datastructures.*
 import org.anibeaver.anibeaver.ui.components.showConfirmation
-import org.anibeaver.anibeaver.ui.components.showAlert
 
-private fun List<Reference>.linkedIds() = map { it.alId }.filter(AutofillController::idIsValid).distinct()
-private fun List<Reference>.priorityInLinkedIds(): Int =
-    firstOrNull { it.isPriority && AutofillController.idIsValid(it.alId) }?.let { linkedIds().indexOf(it.alId) } ?: 0
+private fun ParsedAutofillData.titleOptions(preferredTitle: String?) =
+    listOfNotNull(preferredTitle, name_en, name_rm, name_jp).filter(String::isNotBlank).distinct()
 
 @Composable
-fun AutofillPopup(
+internal fun AutofillPopup(
     show: Boolean,
     references: List<Reference>,
-    onAddReference: (Reference) -> Unit,
-    onDeleteReference: (Reference) -> Unit,
-    onUpdateReference: (Reference, Reference) -> Unit,
-    onResolveTitle: (Reference, String) -> Unit,
     onDismiss: () -> Unit,
-    onConfirm: (AutofillResultSelection?) -> Unit,
-    onConfirmReorder: (List<Reference>) -> Unit,
-    onPullFromAniList: (Int, (ParsedAutofillData) -> Unit, (String) -> Unit) -> Unit,
+    onConfirm: (AutofillResultSelection) -> Unit,
+    onPullFromAniList: (List<String>, Int, (ParsedAutofillData) -> Unit, (String) -> Unit) -> Unit,
     forManga: Boolean,
-    currentSchedule: ReleaseSchedule = ReleaseSchedule.Monday
+    preselectFields: Boolean = false,
+    preferredTitle: String? = null,
+    entryProgress: Int = 0,
 ) {
-
-    val links = references.linkedIds() to references.priorityInLinkedIds()
-    val canPull = links.first.isNotEmpty() && references.all {
-        it.alId.isBlank() || AutofillController.idIsValid(it.alId)
-    }
-    val priorityMediaId = links.first.getOrNull(links.second)
-    val priorityIndex = references.indexOfFirst { it.alId == priorityMediaId && it.isPriority }
-        .takeIf { it >= 0 } ?: references.indexOfFirst { it.alId == priorityMediaId }
+    val ids = references.map { it.alId }.filter(AutofillController::idIsValid).distinct()
+    val priority = references.firstOrNull { it.isPriority && it.alId in ids }?.alId
+    val priorityIndex = ids.indexOf(priority).coerceAtLeast(0)
+    val invalidLink = references.any { it.alId.isNotBlank() && !AutofillController.idIsValid(it.alId) }
+    val canPull = ids.isNotEmpty() && !invalidLink
     var autofillData by remember { mutableStateOf<ParsedAutofillData?>(null) }
-    var selectedNameIdx by remember { mutableStateOf(0) }
+    var selectedName by remember { mutableStateOf<String?>(null) }
     var yearRadioIdx by remember { mutableStateOf(0) }
 
     var selectedStudios by remember { mutableStateOf(emptySet<String>()) }
     var selectedAuthor by remember { mutableStateOf(emptySet<String>()) }
     var selectedGenres by remember { mutableStateOf(emptySet<String>()) }
     var selectedTags by remember { mutableStateOf(emptySet<String>()) }
-    var coverChecked by remember { mutableStateOf(true) }
-    var bannerChecked by remember { mutableStateOf(true) }
-    var airingChecked by remember { mutableStateOf(true) }
-    var epsChecked by remember { mutableStateOf(true) }
-    var nameChecked by remember { mutableStateOf(true) }
-    var yearChecked by remember { mutableStateOf(true) }
+    var coverChecked by remember { mutableStateOf(preselectFields) }
+    var bannerChecked by remember { mutableStateOf(preselectFields) }
+    var airingChecked by remember { mutableStateOf(false) }
+    var epsChecked by remember { mutableStateOf(preselectFields) }
+    var nameChecked by remember { mutableStateOf(preselectFields) }
+    var yearChecked by remember { mutableStateOf(preselectFields) }
 
-    var showLinkSearch by remember { mutableStateOf(false) }
-    var hasEverPulled by remember { mutableStateOf(false) }
-    // A fresh marker also invalidates a request if links change away and back before it completes.
-    val requestMarker = remember(links) { Any() }
-    val latestMarker by rememberUpdatedState(requestMarker)
+    // Include every linked row (not just deduplicated media IDs). Replacing a part or
+    // adding a duplicate can invalidate a choice without changing the provider queries.
+    val links = references.filter { it.alId.isNotBlank() }.map { it.partLink }
+    val sourceMarker = remember(links, priorityIndex, forManga, preferredTitle) { Any() }
+    val latestMarker by rememberUpdatedState(sourceMarker)
+    val latestReferences by rememberUpdatedState(references)
     val visible by rememberUpdatedState(show)
     var active by remember { mutableStateOf(true) }
     DisposableEffect(Unit) { onDispose { active = false } }
     var pullSerial by remember { mutableIntStateOf(0) }
-    var isPulling by remember(requestMarker) { mutableStateOf(false) }
-    var pullFailed by remember(requestMarker) { mutableStateOf(false) }
+    var isPulling by remember(sourceMarker) { mutableStateOf(false) }
+    var pullFailed by remember(sourceMarker) { mutableStateOf(false) }
+    var selectedPartTotals by remember(sourceMarker) { mutableStateOf(emptySet<LinkedPartTotal>()) }
     var previewMarker by remember { mutableStateOf<Any?>(null) }
-    val isOutdated = autofillData != null && previewMarker !== requestMarker
-
+    val preview = autofillData.takeIf { previewMarker === sourceMarker }
     if (!show) return
 
-    if (showLinkSearch) {
-        SearchOverlay(
-            type = if (forManga) "MANGA" else "ANIME",
-            onDismiss = { showLinkSearch = false },
-            onSelect = { id, title ->
-                showLinkSearch = false
-                if (references.any { it.alId == id }) {
-                    showAlert("This AniList title is already linked to the entry.")
-                } else {
-                    onAddReference(Reference(note = if (forManga) "Reference" else title, alId = id, name = title))
-                }
-            }
-        )
-    }
+    val totalEpisodes = preview?.eps_total ?: 0
+    val canApplyEntryTotal = totalEpisodes > 0 && totalEpisodes >= entryProgress
+    val uniqueLinks = references.uniquePartLinks()
+    val partOptions = preview?.partOptions(references, uniqueLinks).orEmpty()
 
-    val totalEpisodes = autofillData?.eps_total ?: 0
-
-    fun onPull(data: ParsedAutofillData) {
-        autofillData = data
-        selectedNameIdx = 0
-        selectedGenres = selectedGenres.intersect(data.genres.toSet())
-        selectedTags = selectedTags.intersect(data.tags.toSet())
-
-        if (!hasEverPulled) {
-            hasEverPulled = true
-            selectedStudios = data.studios.filter { it.isNotBlank() }.toSet()
-            selectedAuthor = data.author.filter { it.isNotBlank() }.toSet()
-        } else {
-            selectedStudios = selectedStudios.intersect(data.studios.toSet())
-            selectedAuthor = selectedAuthor.intersect(data.author.toSet())
-        }
+    fun close() {
+        ++pullSerial
+        if (isPulling || pullFailed) previewMarker = null
+        isPulling = false
+        pullFailed = false
+        selectedPartTotals = emptySet()
+        onDismiss()
     }
 
     fun pullCurrentReferences() {
         val ticket = ++pullSerial
         isPulling = true
         pullFailed = false
-        fun isCurrent() = active && ticket == pullSerial && requestMarker === latestMarker
-        onPullFromAniList(links.second, { data ->
+        fun isCurrent() = active && visible && ticket == pullSerial && sourceMarker === latestMarker
+        onPullFromAniList(ids, priorityIndex, { data ->
             if (isCurrent()) {
                 isPulling = false
-                previewMarker = requestMarker
-                onPull(data)
+                val firstLookup = autofillData == null
+                autofillData = data
+                previewMarker = sourceMarker
+                // A changed (or no longer known) count needs fresh, explicit opt-in.
+                selectedPartTotals = selectedPartTotals.intersect(data.partOptions(latestReferences).values.toSet())
+                val titles = data.titleOptions(preferredTitle)
+                if (selectedName != null && selectedName !in titles) nameChecked = false
+                selectedName = selectedName?.takeIf { it in titles } ?: titles.firstOrNull()
+                selectedGenres = selectedGenres.intersect(data.genres.toSet())
+                selectedTags = selectedTags.intersect(data.tags.toSet())
+                selectedStudios = if (firstLookup && preselectFields) data.studios.filter(String::isNotBlank).toSet()
+                    else selectedStudios.intersect(data.studios.toSet())
+                selectedAuthor = if (firstLookup && preselectFields) data.author.filter(String::isNotBlank).toSet()
+                    else selectedAuthor.intersect(data.author.toSet())
             }
         }, {
             if (isCurrent()) {
@@ -133,65 +115,67 @@ fun AutofillPopup(
         })
     }
 
-    LaunchedEffect(show) {
-        if (canPull && autofillData == null && !isPulling && !pullFailed) pullCurrentReferences()
+    LaunchedEffect(sourceMarker) {
+        if (canPull && preview == null) pullCurrentReferences()
     }
 
-    val nameOptions =
-        autofillData?.let { listOf(it.name_en, it.name_rm, it.name_jp).filter { name -> name.isNotBlank() }.distinct() }
-            ?: emptyList()
+    val nameOptions = preview?.titleOptions(preferredTitle).orEmpty()
+    val airingWeekday = preview?.airingScheduleWeekday?.takeUnless { forManga || it == ReleaseSchedule.Irregular }
 
     AutofillDialog(
-        onDismissRequest = onDismiss,
+        onDismissRequest = ::close,
         confirmButton = {
 
-            if (autofillData != null) {
+            if (preview != null) {
+                val chosenYear = if (yearRadioIdx == 0) preview.startYear else preview.endYear
+                val selection = AutofillResultSelection(
+                    year = chosenYear.takeIf { yearChecked && it > 0 },
+                    name = selectedName.takeIf { nameChecked && it in nameOptions },
+                    studios = selectedStudios.toList(),
+                    author = selectedAuthor.toList(),
+                    genres = (selectedGenres + selectedTags).toList(),
+                    cover = preview.cover_link.takeIf { coverChecked && it.isNotBlank() },
+                    banner = preview.banner_link.takeIf { bannerChecked && it.isNotBlank() },
+                    airingSchedule = airingWeekday.takeIf { airingChecked },
+                    episodes = totalEpisodes.takeIf { epsChecked && canApplyEntryTotal },
+                    partTotals = selectedPartTotals.intersect(partOptions.values.toSet()),
+                )
+                val selectedAny = selection.run {
+                    name != null || year != null || studios.isNotEmpty() || author.isNotEmpty() || genres.isNotEmpty() ||
+                        cover != null || banner != null || airingSchedule != null || episodes != null || partTotals.isNotEmpty()
+                }
                 Button(
                     onClick = {
-                        val year = if (yearRadioIdx == 0) autofillData!!.startYear else autofillData!!.endYear
-                        val name = nameOptions.getOrNull(selectedNameIdx)
-                        val selection = AutofillResultSelection(
-                            year = year.takeIf { yearChecked && it > 0 },
-                            name = name.takeIf { nameChecked },
-                            studios = selectedStudios.toList(),
-                            author = selectedAuthor.toList(),
-                            genres = (selectedGenres.toList() + selectedTags.toList()).distinct(),
-                            cover = if (coverChecked) autofillData!!.cover_link else null,
-                            banner = if (bannerChecked) autofillData!!.banner_link else null,
-                            airingSchedule = if (airingChecked) autofillData!!.airingScheduleWeekday else currentSchedule,
-                            episodes = totalEpisodes.takeIf { epsChecked && it > 0 }
-                        )
+                        if (!selectedAny || isPulling || pullFailed || sourceMarker !== latestMarker) return@Button
+                        val ticket = pullSerial
                         showConfirmation(
                             message = "Apply the selected AniList fields? This can replace values in your draft.",
                             onAccept = {
-                                if (active && visible && requestMarker === latestMarker) onConfirm(selection)
+                                if (active && visible && !isPulling && !pullFailed && ticket == pullSerial && sourceMarker === latestMarker) {
+                                    selectedPartTotals = emptySet()
+                                    onConfirm(selection)
+                                }
                             }
                         )
                     },
-                    enabled = !isOutdated && !isPulling && !pullFailed
+                    enabled = selectedAny && !isPulling && !pullFailed
                 ) {
                     Text("Apply selected fields")
                 }
             }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Back to entry") }
+            TextButton(onClick = ::close) { Text("Back to entry") }
         },
-        title = { Text(if (forManga) "AniList references & autofill" else "Seasons & AniList") },
+        title = { Text("AniList metadata") },
         text = {
             Column(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 horizontalAlignment = Alignment.Start
             ) {
-                Text(if (forManga) "Link an AniList title to look up metadata. Use the radio button to choose the preferred artwork source." else
-                    "Track seasons separately from entry totals. Add a manual season or link an AniList title to look up metadata.")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = {
-                        onAddReference(Reference(note = if (forManga) "Reference" else "Season", alId = ""))
-                    }) { Text(if (forManga) "Add reference" else "Add manual season") }
-                    OutlinedButton(onClick = { showLinkSearch = true }) {
-                        Text(if (forManga) "Link AniList title" else "Link AniList season")
-                    }
+                if (canPull) {
+                    val source = if (ids.distinctBy(String::toInt).size == 1) "one linked title" else "linked titles"
+                    Text("From AniList · $source")
                 }
 
                 Column(
@@ -207,88 +191,29 @@ fun AutofillPopup(
                             "Couldn’t load AniList metadata. Check your connection and linked titles.",
                             color = MaterialTheme.colorScheme.error
                         )
-                        isOutdated -> Text("Links changed. Look up metadata again before applying it.")
-                        references.any { it.alId.isNotBlank() && !AutofillController.idIsValid(it.alId) } ->
-                            Text("Replace or remove invalid AniList links before looking up metadata.", color = MaterialTheme.colorScheme.error)
-                        !canPull -> Text("Link an AniList title to enable metadata autofill.")
+                        invalidLink -> Text("Replace or remove invalid links in the entry.", color = MaterialTheme.colorScheme.error)
+                        !canPull -> Text("Link a title in the entry to preview AniList metadata.")
                     }
-                    OutlinedButton(onClick = ::pullCurrentReferences, enabled = canPull && !isPulling) {
-                        Text(if (pullFailed) "Retry metadata lookup" else "Look up metadata")
-                    }
-                }
-
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    references.forEachIndexed { idx, ref ->
-                        key(ref.editorKey) {
-                            ReferenceRow(
-                                alId = ref.alId,
-                                refNote = ref.note,
-                                cachedName = ref.name,
-                                onAlIdChange = { newAlIdStr ->
-                                    val newList = references.toMutableList()
-                                    val current = newList[idx]
-                                    newList[idx] = current.copy(alId = newAlIdStr, name = if (current.alId == newAlIdStr) current.name else "")
-                                    onConfirmReorder(newList)
-                                },
-                                onRefNoteChange = { newNote ->
-                                    val newList = references.toMutableList()
-                                    val current = newList[idx]
-                                    newList[idx] = current.copy(note = newNote)
-                                    onConfirmReorder(newList)
-                                },
-                                onNameChange = { newName -> onResolveTitle(ref, newName) },
-                                onAlIdAndNameChange = { newAlId, newName ->
-                                    val newList = references.toMutableList()
-                                    val current = newList[idx]
-                                    newList[idx] = current.copy(alId = newAlId, name = newName)
-                                    onConfirmReorder(newList)
-                                },
-                                onDelete = {
-                                    val newList = references.toMutableList()
-                                    newList.removeAt(idx)
-                                    onConfirmReorder(newList)
-                                },
-                                onMoveUp = if (idx > 0) {
-                                    {
-                                        val newList = references.toMutableList()
-                                        val item = newList.removeAt(idx)
-                                        newList.add(idx - 1, item)
-                                        onConfirmReorder(newList)
-                                    }
-                                } else null,
-                                onMoveDown = if (idx < references.lastIndex) {
-                                    {
-                                        val newList = references.toMutableList()
-                                        val item = newList.removeAt(idx)
-                                        newList.add(idx + 1, item)
-                                        onConfirmReorder(newList)
-                                    }
-                                } else null,
-                                isPriority = idx == priorityIndex,
-                                onPrioritySelected = {
-                                    val updatedList = references.mapIndexed { i, ref ->
-                                        ref.copy(isPriority = i == idx)
-                                    }
-                                    onConfirmReorder(updatedList)
-                                },
-                                forManga = forManga
-                            )
-                            if (!forManga) {
-                                SeasonTrackingFields(ref) { updated ->
-                                    onConfirmReorder(references.toMutableList().also { it[idx] = updated })
-                                }
-                            }
+                    if (pullFailed) {
+                        OutlinedButton(onClick = ::pullCurrentReferences) { Text("Retry AniList") }
+                    } else if (preview != null) {
+                        OutlinedButton(onClick = ::pullCurrentReferences, enabled = !isPulling) {
+                            Text("Refresh AniList")
                         }
                     }
                 }
-                if (autofillData != null) {
+                if (preview != null) {
+                    LinkedCatalogRows(
+                        references, preview, forManga, uniqueLinks, partOptions, selectedPartTotals,
+                        enabled = !isPulling && !pullFailed,
+                        onChecked = { option, checked ->
+                            selectedPartTotals = if (checked) selectedPartTotals + option else selectedPartTotals - option
+                        },
+                    )
                     AutofillSelectorUI(
-                        autofillData!!,
-                        selectedNameIdx,
-                        onSelectedNameIdxChange = { selectedNameIdx = it },
+                        preview,
+                        nameOptions.indexOf(selectedName),
+                        onSelectedNameIdxChange = { selectedName = nameOptions[it] },
                         yearRadioIdx = yearRadioIdx,
                         onYearRadioIdxChange = { yearRadioIdx = it },
                         nameOptions = nameOptions,
@@ -304,22 +229,88 @@ fun AutofillPopup(
                         onCoverCheckedChange = { coverChecked = it },
                         bannerChecked = bannerChecked,
                         onBannerCheckedChange = { bannerChecked = it },
+                        airingWeekday = airingWeekday,
                         airingChecked = airingChecked,
                         onAiringCheckedChange = { airingChecked = it },
                         epsChecked = epsChecked,
                         onEpsCheckedChange = { epsChecked = it },
                         totalEpisodes = totalEpisodes,
+                        entryProgress = entryProgress,
                         nameChecked = nameChecked,
                         onNameCheckedChange = { nameChecked = it },
                         yearChecked = yearChecked,
                         onYearCheckedChange = { yearChecked = it },
-                        forManga = forManga,
-                        isOutdated = isOutdated
+                        forManga = forManga
                     )
                 }
             }
         }
     )
+}
+
+private fun ParsedAutofillData.partOptions(
+    references: List<Reference>,
+    uniqueLinks: Set<PartLink> = references.uniquePartLinks(),
+): Map<PartLink, LinkedPartTotal> = references.mapNotNull { ref ->
+    val link = ref.partLink
+    val count = linkedMedia[link.mediaId]?.total ?: return@mapNotNull null
+    if (link !in uniqueLinks || count <= 0 || count < (ref.progress ?: 0)) return@mapNotNull null
+    link to LinkedPartTotal(link, ref.total, ref.progress, count)
+}.toMap()
+
+@Composable
+private fun LinkedCatalogRows(
+    references: List<Reference>,
+    preview: ParsedAutofillData,
+    forManga: Boolean,
+    uniqueLinks: Set<PartLink>,
+    options: Map<PartLink, LinkedPartTotal>,
+    selected: Set<LinkedPartTotal>,
+    enabled: Boolean,
+    onChecked: (LinkedPartTotal, Boolean) -> Unit,
+) {
+    if (preview.linkedMedia.isEmpty()) return
+    val unit = if (forManga) "chapter" else "episode"
+    Text(if (forManga) "Linked parts" else "Linked seasons", style = MaterialTheme.typography.titleMedium)
+    references.forEachIndexed { index, ref ->
+        val link = ref.partLink
+        val media = preview.linkedMedia[link.mediaId] ?: return@forEachIndexed
+        val part = "${if (forManga) "Part" else "Season"} ${index + 1}"
+        val name = ref.note.trim().ifEmpty { ref.name.trim() }
+        val option = options[link]
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text(if (name.isEmpty()) part else "$part · $name", style = MaterialTheme.typography.titleSmall)
+            Text(listOfNotNull("AniList #${link.exactLink}", media.title).joinToString(" · "))
+            val details = listOfNotNull(
+                media.format?.let(::catalogFormat),
+                media.runtimeMinutes?.let { "Approx. runtime: ${it / 60}h ${it % 60}m" },
+                media.volumes?.let { "Volumes: $it" },
+                media.communityScore?.let { "AniList community score: $it%" },
+            )
+            if (details.isNotEmpty()) Text(details.joinToString(" · "), style = MaterialTheme.typography.bodySmall)
+            val count = media.total
+            if (count == null) {
+                Text("${unit.replaceFirstChar(Char::uppercaseChar)} total unknown on AniList.")
+            } else {
+                val countLabel = "$count $unit" + if (count == 1) "" else "s"
+                when {
+                    link !in uniqueLinks -> Text("Total not offered: this link or part is duplicated.")
+                    option == null -> Text("$countLabel is below your progress (${ref.progress}).")
+                    else -> {
+                        MetadataOption("$part: $countLabel", option in selected, enabled) { onChecked(option, it) }
+                        Text(ref.total?.let { "Current total: $it" } ?: "Current total not set.", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun catalogFormat(format: String): String = when (format) {
+    "TV", "OVA", "ONA" -> format
+    "TV_SHORT" -> "TV short"
+    "ONE_SHOT" -> "One-shot"
+    else -> format.replace('_', ' ').lowercase().replaceFirstChar(Char::uppercaseChar)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -397,37 +388,34 @@ private fun AutofillSelectorUI(
     onCoverCheckedChange: (Boolean) -> Unit,
     bannerChecked: Boolean,
     onBannerCheckedChange: (Boolean) -> Unit,
+    airingWeekday: ReleaseSchedule?,
     airingChecked: Boolean,
     onAiringCheckedChange: (Boolean) -> Unit,
     epsChecked: Boolean,
     onEpsCheckedChange: (Boolean) -> Unit,
     totalEpisodes: Int,
+    entryProgress: Int,
     nameChecked: Boolean,
     onNameCheckedChange: (Boolean) -> Unit,
     yearChecked: Boolean,
     onYearCheckedChange: (Boolean) -> Unit,
     forManga: Boolean,
-    isOutdated: Boolean
 ) {
 
     Box {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(8.dp)
-                .alpha(if (isOutdated) 0.5f else 1f),
+                .padding(8.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Text(
-                "Preview AniList metadata",
-                style = MaterialTheme.typography.headlineMedium,
+                "Choose fields to apply",
+                style = MaterialTheme.typography.titleMedium,
                 modifier = Modifier.padding(bottom = 8.dp)
             )
 
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.offset(x = (-10).dp)) {
-                Checkbox(checked = nameChecked, onCheckedChange = { checked -> onNameCheckedChange(checked) })
-                Text("Use title:", style = MaterialTheme.typography.titleMedium)
-            }
+            MetadataOption("Use title:", nameChecked, nameOptions.isNotEmpty(), onNameCheckedChange)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -444,10 +432,7 @@ private fun AutofillSelectorUI(
                     }
                 }
             }
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.offset(x = (-10).dp)) {
-                Checkbox(checked = yearChecked, onCheckedChange = { checked -> onYearCheckedChange(checked) })
-                Text("Use year:", style = MaterialTheme.typography.titleMedium)
-            }
+            MetadataOption("Use year:", yearChecked, autofill.startYear > 0 || autofill.endYear > 0, onYearCheckedChange)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(16.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -485,7 +470,7 @@ private fun AutofillSelectorUI(
                 }
                 Button(
                     onClick = {
-                        onAiringCheckedChange(true)
+                        onAiringCheckedChange(airingWeekday != null)
                         onCoverCheckedChange(true)
                         onBannerCheckedChange(true)
                         onEpsCheckedChange(true)
@@ -501,22 +486,24 @@ private fun AutofillSelectorUI(
                 modifier = Modifier.fillMaxWidth()
             ) {
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = coverChecked, onCheckedChange = { checked -> onCoverCheckedChange(checked) })
-                    Text("Cover")
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Checkbox(checked = bannerChecked, onCheckedChange = { checked -> onBannerCheckedChange(checked) })
-                    Text("Banner")
+                MetadataOption("Cover", coverChecked, autofill.cover_link.isNotBlank(), onCoverCheckedChange)
+                MetadataOption("Banner", bannerChecked, autofill.banner_link.isNotBlank(), onBannerCheckedChange)
+                if (totalEpisodes > 0 && totalEpisodes >= entryProgress) {
+                    MetadataOption(
+                        "Linked ${if (forManga) "chapters" else "episodes"}: $totalEpisodes",
+                        epsChecked, true, onEpsCheckedChange,
+                    )
                 }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = epsChecked && totalEpisodes > 0, onCheckedChange = onEpsCheckedChange, enabled = totalEpisodes > 0)
-                    Text((if (forManga) "Ch. Total:" else "Eps. Total:") + " ${totalEpisodes.takeIf { it > 0 } ?: "Unknown"}")
-                }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(checked = airingChecked, onCheckedChange = { checked -> onAiringCheckedChange(checked) })
-                    Text("Releasing ${autofill.airingScheduleWeekday}")
-                }
+                if (!forManga) MetadataOption(
+                    "Airing: ${airingWeekday ?: "Unknown"}", airingChecked, airingWeekday != null, onAiringCheckedChange,
+                )
             }
+            val unit = if (forManga) "chapter" else "episode"
+            Text(when {
+                totalEpisodes <= 0 -> "Linked $unit total is unknown."
+                totalEpisodes < entryProgress -> "Linked $unit total ($totalEpisodes) is below your entry progress ($entryProgress)."
+                else -> "The linked $unit total replaces the entry total if selected. It does not include manual rows."
+            }, style = MaterialTheme.typography.bodySmall)
             if (!forManga) {
                 SectionWithCheckAll(
                     label = "Studios",
@@ -548,35 +535,19 @@ private fun AutofillSelectorUI(
                 selectedItems = selectedTags,
                 onSelectionChange = onSelectedTagsChange
             )
-            Text(
-                "Note: the community score is: ${formatOneDecimal(autofill.avg_score)}%. The " + if (forManga) "manga has a total of ${autofill.runtime} volumes." else "anime has a total runtime of ~${
-                    formatMinutes(
-                        autofill.runtime
-                    )
-                }h."
+
+            val catalogNotes = listOfNotNull(
+                autofill.avg_score.takeIf { it > 0f }?.let { "Community score across linked titles: ${(it * 10).toInt() / 10.0}%." },
+                autofill.runtime.takeIf { it > 0 }?.let {
+                    if (forManga) "Linked titles: $it volumes in total."
+                    else "Total linked runtime: about ${it / 60}h ${it % 60}m."
+                },
             )
+            if (catalogNotes.isNotEmpty()) Text("Note: ${catalogNotes.joinToString(" ")}")
         }
     }
 }
 
-fun formatMinutes(minutes: Int): String {
-    val hours = minutes / 60
-    var minutes = (minutes % 60).toString()
-    if (minutes.length < 2) {
-        minutes = "0$minutes"
-    }
-
-    return ("$hours:$minutes")
-}
-
-fun formatOneDecimal(value: Float): String {
-    val rounded = (value * 10).toInt() / 10.0
-    return if (rounded % 1.0 == 0.0) {
-        "${rounded.toInt()}.0"
-    } else {
-        rounded.toString()
-    }
-}
 
 @Composable
 private fun SectionWithCheckAll(
@@ -605,17 +576,21 @@ private fun SectionWithCheckAll(
         modifier = Modifier.fillMaxWidth()
     ) {
         allItems.forEach { item ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Checkbox(
-                    checked = selectedItems.contains(item),
-                    onCheckedChange = { checked ->
-                        onSelectionChange(
-                            if (checked) selectedItems + item else selectedItems - item
-                        )
-                    }
-                )
-                Text(item)
+            MetadataOption(item, item in selectedItems, true) { checked ->
+                onSelectionChange(if (checked) selectedItems + item else selectedItems - item)
             }
         }
+    }
+}
+
+@Composable
+private fun MetadataOption(label: String, checked: Boolean, enabled: Boolean, onCheckedChange: (Boolean) -> Unit) {
+    Row(
+        modifier = Modifier.heightIn(min = 48.dp)
+            .toggleable(value = checked && enabled, enabled = enabled, role = Role.Checkbox, onValueChange = onCheckedChange),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(checked = checked && enabled, onCheckedChange = null, enabled = enabled)
+        Text(label, Modifier.padding(start = 8.dp))
     }
 }

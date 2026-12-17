@@ -24,28 +24,27 @@ import org.anibeaver.anibeaver.ui.components.ColorPicker
 import org.anibeaver.anibeaver.ui.components.basic.IntPicker
 import org.anibeaver.anibeaver.ui.components.showAlert
 import org.anibeaver.anibeaver.ui.components.showConfirmation
-import org.anibeaver.anibeaver.ui.modals.WatchlistPreviewDialog
 import org.anibeaver.anibeaver.ui.modals.AniListLibraryDialog
 import org.anibeaver.anibeaver.ui.modals.MalImportDialog
 import org.anibeaver.anibeaver.ui.theme.Typography
 
 @Composable
-fun SettingsScreen(
-    viewModel: AnimeViewModel
+internal fun SettingsScreen(
+    viewModel: AnimeViewModel,
+    settingsStore: SettingsStore = SettingsController.store,
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val currentSettings = SettingsController.settings
-    var showWatchlistPreview by remember { mutableStateOf(false) }
+    val currentSettings = settingsStore.settings
     var showAniListLibrary by remember { mutableStateOf(false) }
-    if (showWatchlistPreview) WatchlistPreviewDialog { showWatchlistPreview = false }
-    if (showAniListLibrary) AniListLibraryDialog(viewModel) { showAniListLibrary = false }
+    if (showAniListLibrary && viewModel.libraryCacheAvailable) AniListLibraryDialog(viewModel) { showAniListLibrary = false }
 
     var restorePreview by remember { mutableStateOf<LibraryRestorePreview?>(null) }
     var inspectingRestore by remember { mutableStateOf(false) }
     var malPreview by remember { mutableStateOf<MalImportPreview?>(null) }
     var inspectingMal by remember { mutableStateOf(false) }
-    val canChooseImport = !inspectingRestore && restorePreview == null && !inspectingMal && malPreview == null
-    malPreview?.let { preview ->
+    val canChooseImport = viewModel.libraryCacheAvailable &&
+        !inspectingRestore && restorePreview == null && !inspectingMal && malPreview == null
+    malPreview?.takeIf { viewModel.libraryCacheAvailable }?.let { preview ->
         MalImportDialog(preview, onDismiss = { malPreview = null }, apply = viewModel::applyMalFile)
     }
     val recoveryUnavailableReason = ExportController.recoveryUnavailableReason
@@ -55,16 +54,6 @@ fun SettingsScreen(
             recoveryUnavailableReason = recoveryUnavailableReason,
             onDismiss = { restorePreview = null },
             apply = { recovery -> viewModel.applyLibraryRestore(preview, recovery) },
-            onRestored = { path ->
-                restorePreview = null
-                if (path == null) showAlert("Library restored.")
-                else showConfirmation(
-                    message = "Library restored.\n\nRecovery backup: $path",
-                    acceptText = "Open Folder",
-                    cancelText = "Close",
-                    onAccept = { FileController.openFileInExplorer(path) },
-                )
-            },
             onRestoreError = { error ->
                 restorePreview = null
                 showAlert("Restore failed.\n\n${error.message ?: "Unknown error"}")
@@ -89,7 +78,7 @@ fun SettingsScreen(
     }
 
     fun updateSettings(change: (Settings) -> Settings) {
-        val write = SettingsController.updateSettings(change)
+        val write = settingsStore.updateSettings(change)
         pendingSettingsWrites++
         coroutineScope.launch {
             try {
@@ -117,12 +106,8 @@ fun SettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Text("Settings", style = Typography.headlineLarge)
-        SettingsActions {
-            if (System.getenv("ANIBEAVER_ENABLE_ANILIST_SYNC") == "1") {
-                OutlinedButton(onClick = { showAniListLibrary = true }) { Text("AniList library") }
-            }
-            TextButton(onClick = { showWatchlistPreview = true }) { Text("Try AniList sync preview") }
-        }
+        if (!viewModel.libraryCacheAvailable) Text(LIBRARY_REFRESH_REQUIRED)
+        OutlinedButton(enabled = viewModel.libraryCacheAvailable, onClick = { showAniListLibrary = true }) { Text("AniList sync") }
 
         SettingsSection("Library") {
             SettingsActions {
@@ -278,8 +263,11 @@ fun SettingsScreen(
 
         SettingsSection("Maintenance") {
             SettingsActions {
-                Button(onClick = {
-                    if (viewModel.entryController.entries.isEmpty()) {
+                Button(enabled = viewModel.libraryCacheAvailable, onClick = {
+                    val restoreRevision = TagsController.restoreRevision
+                    if (!viewModel.libraryCacheAvailable) {
+                        showAlert(LIBRARY_REFRESH_REQUIRED)
+                    } else if (viewModel.entryController.entries.isEmpty()) {
                         showAlert("No entries to delete.")
                     } else {
                         showConfirmation(
@@ -288,8 +276,7 @@ fun SettingsScreen(
                                 showConfirmation(
                                     message = "FINAL WARNING! All entries will be deleted!",
                                     onAccept = {
-                                        viewModel.deleteAllEntries()
-                                        showAlert("All entries deleted.")
+                                        viewModel.deleteAllEntries(restoreRevision)
                                     }
                                 )
                             }
@@ -315,7 +302,7 @@ fun SettingsScreen(
                             // Enqueue the reset before the next UI event can submit another edit.
                             coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
                                 try {
-                                    SettingsController.resetToDefaults()
+                                    settingsStore.resetToDefaults()
                                     showAlert("Settings reset to defaults!")
                                 } catch (e: CancellationException) {
                                     throw e
@@ -340,8 +327,7 @@ internal fun LibraryRestoreFlow(
     summary: LibraryRestoreSummary,
     recoveryUnavailableReason: String?,
     onDismiss: () -> Unit,
-    apply: suspend (Boolean) -> Result<String?>,
-    onRestored: (String?) -> Unit,
+    apply: suspend (Boolean) -> Result<LibraryRestoreOutcome>,
     onRestoreError: (Throwable) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -359,7 +345,18 @@ internal fun LibraryRestoreFlow(
             safeFailure = null
             scope.launch {
                 try {
-                    apply(recovery).fold(onRestored) { error ->
+                    apply(recovery).fold({ outcome ->
+                        onDismiss()
+                        val path = outcome.recoveryPath
+                        val message = if (outcome.refreshFailed) LIBRARY_REFRESH_REQUIRED else "Library restored."
+                        if (path == null) showAlert(message)
+                        else showConfirmation(
+                            message = "$message\n\nRecovery backup: $path",
+                            acceptText = "Open Folder",
+                            cancelText = "Close",
+                            onAccept = { FileController.openFileInExplorer(path) },
+                        )
+                    }) { error ->
                         if (error is RecoveryBackupFailedException || error is RestoreRolledBackException) safeFailure = error.message
                         else onRestoreError(error)
                     }

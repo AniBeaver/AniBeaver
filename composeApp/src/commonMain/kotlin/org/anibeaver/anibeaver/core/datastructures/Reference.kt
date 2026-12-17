@@ -10,4 +10,6 @@ data class Reference(
     val status: Status? = null,
     internal val editorKey: String = java.util.UUID.randomUUID().toString(),
     internal val persistedId: Long = 0,
+    // A replacement or unlink invalidates cached metadata, even if the same ID is linked again.
+    internal val linkRevision: Int = 0,
 )

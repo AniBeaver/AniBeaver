@@ -2,13 +2,9 @@
 
 package org.anibeaver.anibeaver.ui
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asComposeCanvas
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEvent
@@ -18,6 +14,7 @@ import androidx.compose.ui.scene.CanvasLayersComposeScene
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntSize
 import androidx.room.Room
 import androidx.room.RoomDatabase
@@ -34,6 +31,8 @@ import org.jetbrains.skia.Surface
 import org.koin.core.context.startKoin
 import org.koin.core.context.stopKoin
 import org.koin.dsl.module
+import java.awt.Canvas
+import java.awt.event.KeyEvent as AwtKeyEvent
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -114,25 +113,29 @@ class LibrarySearchTest {
     }
 }
 
-internal fun withLibrary(vararg entries: EntryData, width: Int = 720, test: LibraryScene.() -> Unit) {
+internal fun withLibrary(vararg entries: EntryData, width: Int = 720, test: LibraryScene.() -> Unit) =
+    withLibrary(*entries, width = width, density = Density(1f), test = test)
+
+internal fun withLibrary(vararg entries: EntryData, width: Int, density: Density, height: Int = 1450, test: LibraryScene.() -> Unit) {
     FileKit.init(appId = "AniBeaver-LibraryBrowsingTest")
     startKoin { modules(module { single<RoomDatabase.Builder<AppDatabase>> { Room.inMemoryDatabaseBuilder<AppDatabase>() } }) }
     try {
         EntriesController.clearAllEntries()
         entries.forEach { EntriesController.addEntry(entryData = it) }
-        LibraryScene(width).use(test)
+        LibraryScene(width, density, height).use(test)
     } finally {
         EntriesController.clearAllEntries()
         stopKoin()
     }
 }
 
-internal class LibraryScene(width: Int) : AutoCloseable {
-    val model = AnimeViewModel()
+internal class LibraryScene(
+    width: Int, density: Density, height: Int = 1450, val model: AnimeViewModel = AnimeViewModel(),
+) : AutoCloseable {
     var forManga by mutableStateOf(false)
     private val owners = mutableListOf<SemanticsOwner>()
     private val scene = CanvasLayersComposeScene(
-        size = IntSize(width, 1450), coroutineContext = Dispatchers.Unconfined,
+        size = IntSize(width, height), density = density, coroutineContext = Dispatchers.Unconfined,
         platformContext = object : PlatformContext by PlatformContext.Empty {
             override val semanticsOwnerListener = object : PlatformContext.SemanticsOwnerListener {
                 override fun onSemanticsOwnerAppended(semanticsOwner: SemanticsOwner) { owners += semanticsOwner }
@@ -142,23 +145,32 @@ internal class LibraryScene(width: Int) : AutoCloseable {
             }
         }
     )
-    private val surface = Surface.makeRasterN32Premul(width, 1450)
+    private val surface = Surface.makeRasterN32Premul(width, height)
     private var time = 0L
 
     init {
         scene.setContent {
             AniBeaverTheme(darkTheme = true) {
-                Box(Modifier.verticalScroll(rememberScrollState())) {
-                    EntriesScreen(forManga = forManga, viewModel = model)
-                }
+                EntriesScreen(forManga = forManga, viewModel = model, onAddManual = {}, onAddFromAniList = {})
             }
         }
         render()
     }
 
-    fun render() = repeat(5) { time += 16_000_000L; scene.render(surface.canvas.asComposeCanvas(), time) }
+    var frameStepNanos = 16_000_000L
+
+    fun render(frames: Int = 5) = repeat(frames) { time += frameStepNanos; scene.render(surface.canvas.asComposeCanvas(), time) }
+
+    fun resize(width: Int, height: Int) {
+        scene.size = IntSize(width, height)
+        render()
+    }
 
     fun nodes(merged: Boolean = false) = owners.flatMap { it.getAllSemanticsNodes(mergingEnabled = merged) }
+
+    fun dialogNodes(merged: Boolean = false) = if (owners.size > 1) {
+        owners.last().getAllSemanticsNodes(mergingEnabled = merged)
+    } else emptyList()
 
     private fun SemanticsNode.hasText(label: String) =
         config.getOrNull(SemanticsProperties.Text)?.any { it.text == label } == true
@@ -190,10 +202,19 @@ internal class LibraryScene(width: Int) : AutoCloseable {
         render()
     }
 
-    fun press(key: Key) {
+    fun press(key: Key, frames: Int = 5) {
         scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyDown))
         scene.sendKeyEvent(KeyEvent(key, KeyEventType.KeyUp))
-        render()
+        render(frames)
+    }
+
+    fun typeIntoFocusedField(text: String) {
+        val keyboardSource = Canvas()
+        for (char in text) {
+            val event = AwtKeyEvent(keyboardSource, AwtKeyEvent.KEY_TYPED, time, 0, AwtKeyEvent.VK_UNDEFINED, char)
+            scene.sendKeyEvent(KeyEvent(Key.Unknown, KeyEventType.Unknown, char.code, nativeEvent = event))
+            render()
+        }
     }
 
     fun click(label: String) {

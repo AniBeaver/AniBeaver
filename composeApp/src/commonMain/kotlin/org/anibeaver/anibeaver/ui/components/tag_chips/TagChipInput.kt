@@ -28,33 +28,24 @@ fun TagChipInput(
     tags: List<Int>,
     onTagsChange: (List<Int>) -> Unit,
     tagType: TagType,
+    input: String,
+    onInputChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     label: String = "Tags",
-    buttonContent: (@Composable () -> Unit)? = null,
-    onCreateTagClick: ((String) -> Unit)? = null
+    onCreateTagClick: ((String) -> Unit)? = null,
+    createLabel: String = "Create ${label.lowercase()}",
+    fieldModifier: Modifier = Modifier,
 ) {
-    var input by remember { mutableStateOf("") }
     var textFieldWidth by remember { mutableStateOf(0) }
     var textFieldHeight by remember { mutableStateOf(0) }
     val density = LocalDensity.current
     Column(modifier) {
         FlowRow(
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalArrangement = Arrangement.Center,
-            modifier = Modifier
-                .padding(start = 4.dp, bottom = 4.dp)
-                .fillMaxWidth()
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            itemVerticalAlignment = Alignment.CenterVertically,
         ) {
-            tags.mapNotNull { id -> TagsController.tags.find { it.id == id && it.type == tagType } }.forEach { tag ->
-                TagChip(
-                    label = tag.name,
-                    onDelete = { onTagsChange(tags - tag.id) },
-                    color = parseHexColor(tag.color)
-                )
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(modifier = Modifier.weight(1f)) {
+            Box(modifier = Modifier.widthIn(min = 144.dp).weight(1f)) {
                 val query = input.trim()
                 val suggestions = if (query.isEmpty()) emptyList() else TagsController.tags
                     .filter { it.type == tagType && it.id !in tags && it.name.contains(query, ignoreCase = true) }
@@ -68,7 +59,7 @@ fun TagChipInput(
 
                 fun accept(index: Int) {
                     onTagsChange(tags + suggestions[index].id)
-                    input = ""
+                    onInputChange("")
                 }
 
                 fun submit(): Boolean {
@@ -79,20 +70,17 @@ fun TagChipInput(
                     val create = onCreateTagClick ?: return false
                     if (query.isEmpty() || dismissed) return false
                     create(query)
-                    input = ""
                     return true
                 }
 
                 OutlinedTextField(
                     value = input,
-                    onValueChange = {
-                        input = it
-                    },
+                    onValueChange = onInputChange,
                     label = { Text(label) },
                     singleLine = true,
                     minLines = 1,
                     maxLines = 1,
-                    modifier = Modifier
+                    modifier = fieldModifier
                         .fillMaxWidth()
                         .onGloballyPositioned { coordinates ->
                             textFieldWidth = coordinates.size.width
@@ -156,13 +144,25 @@ fun TagChipInput(
             }
             if (onCreateTagClick != null) {
                 Button(
-                    onClick = {
-                        onCreateTagClick(input)
-                        input = ""
-                    },
-                    modifier = Modifier.padding(start = 8.dp)
+                    onClick = { onCreateTagClick(input.trim()) },
+                    contentPadding = PaddingValues(horizontal = 12.dp),
                 ) {
-                    Text("Create ${label.lowercase()}")
+                    Text(createLabel)
+                }
+            }
+        }
+        if (tags.isNotEmpty()) {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalArrangement = Arrangement.Center,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+            ) {
+                tags.mapNotNull { id -> TagsController.tags.find { it.id == id && it.type == tagType } }.forEach { tag ->
+                    TagChip(
+                        label = tag.name,
+                        onDelete = { onTagsChange(tags - tag.id) },
+                        color = parseHexColor(tag.color),
+                    )
                 }
             }
         }
@@ -174,7 +174,7 @@ fun TagChipInput(
                 val matchedTag = TagsController.tags.firstOrNull { it.type == tagType && it.name.equals(newTag, ignoreCase = true) }
                 if (matchedTag != null && matchedTag.id !in tags) {
                     onTagsChange(tags + matchedTag.id)
-                    input = ""
+                    onInputChange("")
                 }
             }
         }
@@ -186,10 +186,13 @@ fun TagChipInput(
     tags: List<Int>,
     onTagsChange: (List<Int>) -> Unit,
     tagType: TagType,
+    input: String,
+    onInputChange: (String) -> Unit,
     modifier: Modifier = Modifier,
     label: String = "Tags",
-    buttonContent: (@Composable () -> Unit)? = null,
     onCreateTagClick: ((String) -> Unit)? = null,
+    createLabel: String = "Create ${label.lowercase()}",
+    fieldModifier: Modifier = Modifier,
     surfaceColor: Color? = null
 ) {
     Surface(
@@ -202,10 +205,13 @@ fun TagChipInput(
             tags = tags,
             onTagsChange = onTagsChange,
             tagType = tagType,
+            input = input,
+            onInputChange = onInputChange,
             modifier = Modifier.padding(8.dp),
             label = label,
-            buttonContent = buttonContent,
-            onCreateTagClick = onCreateTagClick
+            onCreateTagClick = onCreateTagClick,
+            createLabel = createLabel,
+            fieldModifier = fieldModifier,
         )
     }
 }

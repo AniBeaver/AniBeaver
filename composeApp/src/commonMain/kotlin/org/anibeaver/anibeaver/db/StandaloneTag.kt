@@ -7,9 +7,9 @@ import org.anibeaver.anibeaver.core.datastructures.TagType
 import org.anibeaver.anibeaver.db.daos.TagDao
 import org.anibeaver.anibeaver.db.entities.TagEntity
 
-internal suspend fun createStandaloneTag(dao: TagDao, name: String, color: String, type: TagType) {
+internal suspend fun createStandaloneTag(dao: TagDao, name: String, color: String, type: TagType): Tag {
     val sequence = dao.readTagIdSequence(RoomRawQuery("SELECT seq FROM sqlite_sequence WHERE name = 'TagEntity'"))
     val id = TagsController.reserveId(sequence ?: 0)
     dao.insertTag(TagEntity(id, name, color, type))
-    TagsController.addAllTags(listOf(Tag(name, color, type, id)))
+    return Tag(name, color, type, id).also { TagsController.addAllTags(listOf(it)) }
 }
