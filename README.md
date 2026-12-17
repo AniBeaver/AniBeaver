@@ -33,6 +33,24 @@ Open [Desktop CI](https://github.com/AniBeaver/AniBeaver/actions/workflows/deskt
 
 Pull requests, pushes to `main`, and tag pushes build all four targets. To build a topic branch without a pull request, choose **Run workflow** in Desktop CI and select the branch.
 
+## Upgrading from an older AniBeaver
+
+**From 0.3.0 (beta2):** Close the previous version before starting the new one. AniBeaver opens the same library location and upgrades its database automatically; you do not need to export and reimport. Keep a copy of the old database or a JSON export before upgrading if you may need to go back to an older app version.
+
+**If you have a JSON export:** Choose **Settings → Import Entries**, select your file, and review the counts before selecting **Replace Library**. This replaces the current library rather than merging it. Keep a separate export of your current library before replacing it, especially if the preview says a recovery backup is unavailable. Exports from 0.2.0 and 0.3.0 contain library data but not image files. Artwork no longer in AniBeaver's managed images folder may need to be added again.
+
+**If you have a saved `anibeaver.db`:** Close both versions and keep the original files somewhere safe. Copy the saved database to the directory below only if it has no `anibeaver.db`, `anibeaver.db-wal`, `anibeaver.db-shm`, or `anibeaver.db-journal`. If you already opened the new version and are sure it initialized an empty library, move that database and all of its sidecar files to a separate folder before placing the saved copy. An empty library screen is not proof that these files are absent. Never overwrite a populated library; back it up and use the JSON import preview for a deliberate replacement instead.
+
+Don't copy a live SQLite database. If the saved source still has an accompanying `anibeaver.db-wal`, keep it beside the source and use SQLite's `.backup` command to write a consistent copy that includes those writes. Put only that consistent copy in the clean destination, named `anibeaver.db`, then launch AniBeaver.
+
+| Platform | Library directory |
+| --- | --- |
+| Windows | `%APPDATA%\AniBeaver` |
+| macOS | `~/Library/Application Support/AniBeaver` |
+| Linux | `~/.anibeaver` |
+
+On desktop, 0.2.0 (beta) used Java's temporary folder, not these directories. If you still have that database, use a copy of it as described above. AniBeaver does not take ownership of temporary files automatically.
+
 ## Linux desktop scaling
 
 If the interface is too small or too large, set `ANIBEAVER_UI_SCALE` from `0.5` to `4` before launching. For example, `ANIBEAVER_UI_SCALE=0.75 ./AniBeaver` makes the interface smaller and `ANIBEAVER_UI_SCALE=1.5 ./AniBeaver` makes it larger. On Linux, whole-number overrides scale the JVM window; fractional overrides scale Compose content without rounding. Explicit Java settings (`-Dsun.java2d.uiScale=…` or `-Dsun.java2d.uiScale.enabled=false`) take priority.
