@@ -925,15 +925,46 @@ class EditEntryPopupLayoutTest {
     }
 
     @Test
+    fun artworkSitsBesideTheTitleInTheEditorHeader() {
+        for ((width, height, fontScale) in listOf(Triple(300, 350, 1.3f), Triple(900, 840, 1f))) {
+            withEditor(width, height, fixture = EntryData(title = "The Long Evening at the Observatory"), fontScale = fontScale) {
+                capture("artwork-header-$width")
+                val name = editableBounds("Anime Name")
+                val cover = descriptionBounds("Choose cover artwork")
+                val banner = descriptionBounds("Choose banner artwork")
+                assertEquals(2f / 3f, cover.width / cover.height, .02f, "Cover should be portrait (2:3)")
+                assertEquals(3f, banner.width / banner.height, .1f, "Banner should be landscape (3:1)")
+                assertEquals(cover.width, banner.width)
+                assertTrue(cover.right <= name.left && banner.right <= name.left, "Artwork should sit to the left of the name")
+                assertTrue(cover.top < name.bottom && name.top < cover.bottom, "Cover and name should share the first row")
+                assertEquals(cover.left, banner.left)
+                assertTrue(cover.bottom <= banner.top && banner.height < cover.height, "Keep the banner compact and below the cover")
+                assertLabelFits("Cover")
+                assertLabelFits("Banner")
+                val rating = editableBounds("Rating")
+                assertTrue(name.bottom <= rating.top && rating.top < banner.bottom, "The existing rating fills the space beside the artwork")
+                assertTrue(banner.right <= rating.left)
+                val tagsHeading = assertLabelFits("Tags")
+                assertEquals(cover.left, tagsHeading.left)
+                assertTrue(banner.bottom <= tagsHeading.top, "The full-width tags section starts below the artwork")
+                val save = actionBounds("Save changes")
+                tabFromNameToTags()
+                awaitFullField("Personal tags")
+                assertEquals(cover.left, editableBounds("Personal tags").left)
+                assertEquals(save, actionBounds("Save changes"), "The footer stays pinned during keyboard navigation")
+            }
+        }
+    }
+
+    @Test
     fun personalTagsAreReachableFromTheTitleAndAcceptAnExistingMatch() = withEditorTags {
         TagsController.addTag("Science fiction", "#ffffff", TagType.GENRE)
         val second = TagsController.addTag("Science fantasy", "#ffffff", TagType.GENRE)
         withEditor(300, 320) {
             assertLabelFits("Anime Name")
+            tabFromNameToTags()
+            awaitFullField("Personal tags")
             assertLabelFits("Personal tags")
-            focusField("Anime Name")
-            press(Key.Tab)
-            assertTrue(isFocused("Personal tags"))
             type("sci")
             press(Key.DirectionDown)
             press(Key.Tab)
@@ -948,6 +979,7 @@ class EditEntryPopupLayoutTest {
     @Test
     fun cancellingTagCreationRetainsTheTypedNameForAnotherTry() = withEditorTags {
         withEditor(300, 380) {
+            scrollTo("Create tag")
             assertLabelFits("Create tag")
             focusField("Personal tags")
             type("Weekend queue")
@@ -969,11 +1001,17 @@ class EditEntryPopupLayoutTest {
     }
 
     @Test
-    fun existingChipsDoNotPushPersonalTagEntryOffTheFirstPage() = withEditorTags {
+    fun existingChipsDoNotPushPersonalTagEntryBehindAppliedTags() = withEditorTags {
         val tags = List(16) { TagsController.addTag("Long personal tag ${it + 1}", "#ffffff", TagType.GENRE) }
         withEditor(300, 320, fixture = EntryData(title = "My draft", genreIds = tags), fontScale = 1.3f) {
             assertLabelFits("Anime Name")
+            tabFromNameToTags()
+            awaitFullField("Personal tags")
             assertLabelFits("Personal tags")
+            val field = editableBounds("Personal tags")
+            if (hasVisibleText("Long personal tag 1")) {
+                assertTrue(field.bottom <= assertLabelFits("Long personal tag 1").top)
+            }
             scrollTo("Create tag")
             assertLabelFits("Create tag")
             assertLabelFits("Save changes")
@@ -992,11 +1030,7 @@ class EditEntryPopupLayoutTest {
             val save = actionBounds("Save changes")
             assertTrue(cancel.right <= save.left)
             assertEquals(cancel.top, save.top)
-            assertLabelFits("Tags")
-            focusField("Anime Name")
-            assertTrue(isFocused("Anime Name"))
-            press(Key.Tab)
-            assertTrue(isFocused("Personal tags"), "Tab from the title must reach personal tags")
+            tabFromNameToTags()
             awaitFullField("Personal tags")
             assertLabelFits("Personal tags")
             capture("short-personal-focus")
@@ -1026,10 +1060,12 @@ class EditEntryPopupLayoutTest {
             capture("wide-start")
             val title = editableBounds("Manga name")
             val tagField = editableBounds("Personal tags")
-            assertEquals(title.left, tagField.left, "Tag entry should align with the title, not sit in its own inset box")
+            val cover = descriptionBounds("Choose cover artwork")
+            assertEquals(cover.left, tagField.left, "Tag entry should align with the form's left edge below the cover")
+            assertTrue(title.left > tagField.left)
             val section = assertLabelFits("Tags")
             assertTrue(title.bottom <= section.top && section.bottom <= tagField.top)
-            assertEquals(title.left, editableBounds("Author").left)
+            assertEquals(tagField.left, editableBounds("Author").left)
             val firstChip = assertLabelFits("Personal collection 1")
             val lastChip = assertLabelFits("Personal collection 9")
             assertTrue(firstChip.top >= tagField.bottom && lastChip.top > firstChip.top, "Applied tags should wrap under the input")
@@ -1115,6 +1151,7 @@ class EditEntryPopupLayoutTest {
     fun normalAndWideEditorsKeepProgressPickersInOneRow() {
         for (width in listOf(600, 900)) {
             withEditor(width, 600) {
+                scrollTo("Ep. Progress")
                 val positions = listOf("Ep. Progress", "Eps Total", "Rewatches").map { label ->
                     assertLabelFits(label)
                 }
@@ -1859,6 +1896,16 @@ class EditEntryPopupLayoutTest {
             return bounds
         }
 
+        fun descriptionBounds(label: String): Rect {
+            val node = assertNotNull(nodes(merged = true).firstOrNull {
+                label in it.config.getOrNull(SemanticsProperties.ContentDescription).orEmpty() && it.visible() &&
+                    it.config.contains(SemanticsActions.OnClick)
+            }, "$label is not visible without scrolling at ${width}×$height dp")
+            assertEquals(node.size.height.toFloat(), node.boundsInRoot.height, "$label is vertically clipped")
+            assertEquals(node.size.width.toFloat(), node.boundsInRoot.width, "$label is horizontally clipped")
+            return node.boundsInRoot
+        }
+
         private fun editable(label: String): SemanticsNode = assertNotNull(nodes(merged = true).firstOrNull {
             it.hasText(label) && it.config.contains(SemanticsActions.SetText) && it.visible()
         }, "$label is not a visible field")
@@ -1954,6 +2001,18 @@ class EditEntryPopupLayoutTest {
 
         fun isFocused(label: String) = nodes(merged = true).any {
             it.hasText(label) && it.config.getOrNull(SemanticsProperties.Focused) == true
+        }
+
+        fun tabFromNameToTags() {
+            focusField("Anime Name")
+            assertTrue(isFocused("Anime Name"))
+            press(Key.Tab)
+            assertTrue(isFocused("Rating"), "Rating follows the title in the header")
+            repeat(3) {
+                if (isFocused("Personal tags")) return
+                press(Key.Tab)
+            }
+            assertTrue(isFocused("Personal tags"), "Tab through the header must reach personal tags")
         }
 
         fun checkboxState(label: String) = nodes(merged = true).singleOrNull {

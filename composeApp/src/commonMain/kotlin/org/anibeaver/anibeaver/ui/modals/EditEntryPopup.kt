@@ -161,9 +161,6 @@ fun EditEntryPopup(
         editEntryCounts(progress, total)
         entryCountEdit.reset()
     }
-
-    val titleRequester = remember { FocusRequester() }
-    val personalTagsRequester = remember { FocusRequester() }
     val statusRequester = remember { FocusRequester() }
     val releasingEveryRequester = remember { FocusRequester() }
 
@@ -345,16 +342,46 @@ fun EditEntryPopup(
             }
             Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    animeName?.let { name ->
-                        OutlinedTextField(
-                            value = name,
-                            onValueChange = { if (canEdit()) animeName = it },
-                            enabled = editable,
-                            label = { Text(if (forManga) "Manga name" else "Anime Name") },
-                            modifier = Modifier.fillMaxWidth().focusRequester(titleRequester)
-                                .focusProperties { next = personalTagsRequester },
-                            singleLine = true,
-                        )
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val artworkWidth = if (maxWidth < 360.dp) 54.dp else 66.dp
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                LabelledArtwork(
+                                    label = "Cover",
+                                    actionLabel = "Choose cover artwork",
+                                    modifier = Modifier.width(artworkWidth).aspectRatio(2f / 3f),
+                                    art = coverArt,
+                                    onPathChange = { if (canEdit()) coverArt = coverArt.copy(localPath = it) },
+                                    onChoose = { chooseLocalArtwork { coverArt = it } },
+                                    enabled = editable,
+                                )
+                                LabelledArtwork(
+                                    label = "Banner",
+                                    actionLabel = "Choose banner artwork",
+                                    modifier = Modifier.width(artworkWidth).aspectRatio(3f),
+                                    art = bannerArt,
+                                    onPathChange = { if (canEdit()) bannerArt = bannerArt.copy(localPath = it) },
+                                    onChoose = { chooseLocalArtwork { bannerArt = it } },
+                                    enabled = editable,
+                                )
+                            }
+                            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                animeName?.let { name ->
+                                    OutlinedTextField(
+                                        value = name,
+                                        onValueChange = { if (canEdit()) animeName = it },
+                                        enabled = editable,
+                                        label = { Text(if (forManga) "Manga name" else "Anime Name") },
+                                        modifier = Modifier.fillMaxWidth(),
+                                        singleLine = true,
+                                    )
+                                }
+                                EntryEditorRating(rating, { rating = it }, status, ratingSettings, editable, ::canEdit)
+                            }
+                        }
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         EntryEditorHeading("Tags")
@@ -366,8 +393,6 @@ fun EditEntryPopup(
                             onInputChange = { personalTagInput = it },
                             label = "Personal tags",
                             modifier = Modifier.fillMaxWidth(),
-                            fieldModifier = Modifier.focusRequester(personalTagsRequester)
-                                .focusProperties { previous = titleRequester },
                             onCreateTagClick = { openNewTag(TagType.GENRE, it) },
                             createLabel = "Create tag",
                             enabled = editable,
@@ -389,65 +414,6 @@ fun EditEntryPopup(
                         )
                     }
                     EntryEditorHeading("Tracking")
-                    FlowRow(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        itemVerticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.widthIn(min = 144.dp).weight(1f)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val useTiers = ratingSettings.useTiers
-                                val ratingAliases = ratingSettings.ratingAliases
-
-                                if (useTiers) {
-                                    val tierKeys = listOf(10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0, -1)
-                                    val tierOptions = tierKeys.map { tier ->
-                                        val customAlias = ratingAliases[tier]?.takeIf { it.isNotBlank() }
-                                        if (customAlias != null) {
-                                            customAlias
-                                        } else {
-                                            val defaultLabel = DEFAULT_TIER_LABELS[tier] ?: tier.toString()
-                                            if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
-                                        }
-                                    }
-                                    val currentTier = rating?.takeIf { it > 0f }?.toInt()?.coerceAtMost(10) ?: -1
-                                    val currentTierIndex = tierKeys.indexOf(currentTier)
-
-                                    SimpleDropdown(
-                                        options = tierOptions,
-                                        selectedOption = tierOptions.getOrNull(currentTierIndex)
-                                            ?: tierOptions.firstOrNull() ?: "",
-                                        onOptionSelected = { selected ->
-                                            val tierIndex = tierOptions.indexOf(selected)
-                                            if (tierIndex >= 0) {
-                                                val tier = tierKeys[tierIndex]
-                                                rating = if (tier == 0) 0.1f else tier.toFloat()
-                                            }
-                                        },
-                                        label = if (status == Status.Planning) "Priority" else "Rating",
-                                        modifier = Modifier.weight(1f),
-                                        highlightIfEmpty = currentTier == -1,
-                                        enabled = editable,
-                                        canEdit = ::canEdit,
-                                    )
-                                } else {
-                                    FloatPicker(
-                                        value = rating?.takeIf { it >= 0f },
-                                        onValueChange = { rating = it },
-                                        label = if (status == Status.Planning) "Priority" else "Rating",
-                                        modifier = Modifier.weight(1f),
-                                        highlightIfEmpty = true,
-                                        enabled = editable,
-                                        canEdit = ::canEdit,
-                                    )
-                                }
-                            }
-                        }
-                    }
                     FlowRow(
                         modifier = Modifier.fillMaxWidth(),
                         itemVerticalAlignment = Alignment.CenterVertically,
@@ -583,40 +549,6 @@ fun EditEntryPopup(
                         modifier = Modifier.fillMaxWidth().height(120.dp),
                         maxLines = 5
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        EntryEditorHeading("Artwork")
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Cover", style = MaterialTheme.typography.bodySmall)
-                                ImageInput(
-                                    modifier = Modifier.size(96.dp)
-                                        .semantics { contentDescription = "Choose cover artwork" },
-                                    imagePath = coverArt.localPath,
-                                    onImagePathChange = { newPath ->
-                                        if (canEdit()) coverArt = coverArt.copy(localPath = newPath)
-                                    },
-                                    onClick = { chooseLocalArtwork { coverArt = it } },
-                                    enabled = editable,
-                                )
-                            }
-                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Banner", style = MaterialTheme.typography.bodySmall)
-                                ImageInput(
-                                    modifier = Modifier.size(width = 144.dp, height = 48.dp)
-                                        .semantics { contentDescription = "Choose banner artwork" },
-                                    imagePath = bannerArt.localPath,
-                                    onImagePathChange = { newPath ->
-                                        if (canEdit()) bannerArt = bannerArt.copy(localPath = newPath)
-                                    },
-                                    onClick = { chooseLocalArtwork { bannerArt = it } },
-                                    enabled = editable,
-                                )
-                            }
-                        }
-                    }
                 }
             }
         })
@@ -632,6 +564,76 @@ fun EditEntryPopup(
                 dismissButton = { TextButton(onClick = { confirmingDiscard = false }) { Text("Keep editing") } },
             )
         }
+    }
+}
+
+@Composable
+private fun EntryEditorRating(
+    rating: Float?,
+    onRatingChange: (Float?) -> Unit,
+    status: Status,
+    settings: Settings,
+    enabled: Boolean,
+    canEdit: () -> Boolean,
+) {
+    val label = if (status == Status.Planning) "Priority" else "Rating"
+    if (settings.useTiers) {
+        val tierKeys = (10 downTo -1).toList()
+        val tierOptions = tierKeys.map { tier ->
+            settings.ratingAliases[tier]?.takeIf { it.isNotBlank() } ?: run {
+                val defaultLabel = DEFAULT_TIER_LABELS[tier] ?: tier.toString()
+                if (defaultLabel == "No rating") defaultLabel else "T$defaultLabel"
+            }
+        }
+        val currentTier = rating?.takeIf { it > 0f }?.toInt()?.coerceAtMost(10) ?: -1
+        SimpleDropdown(
+            options = tierOptions,
+            selectedOption = tierOptions[tierKeys.indexOf(currentTier)],
+            onOptionSelected = { selected ->
+                val tierIndex = tierOptions.indexOf(selected)
+                if (tierIndex >= 0) {
+                    val tier = tierKeys[tierIndex]
+                    onRatingChange(if (tier == 0) 0.1f else tier.toFloat())
+                }
+            },
+            label = label,
+            modifier = Modifier.fillMaxWidth(),
+            highlightIfEmpty = currentTier == -1,
+            enabled = enabled,
+            canEdit = canEdit,
+        )
+    } else {
+        FloatPicker(
+            value = rating?.takeIf { it >= 0f },
+            onValueChange = onRatingChange,
+            label = label,
+            modifier = Modifier.fillMaxWidth(),
+            highlightIfEmpty = true,
+            enabled = enabled,
+            canEdit = canEdit,
+        )
+    }
+}
+
+@Composable
+private fun LabelledArtwork(
+    label: String,
+    actionLabel: String,
+    modifier: Modifier,
+    art: Art,
+    onPathChange: (String) -> Unit,
+    onChoose: () -> Unit,
+    enabled: Boolean,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = MaterialTheme.typography.bodySmall)
+        ImageInput(
+            modifier = modifier.semantics { contentDescription = actionLabel },
+            imagePath = art.localPath,
+            onImagePathChange = onPathChange,
+            enabled = enabled,
+            onClick = onChoose,
+        )
     }
 }
 
@@ -652,7 +654,7 @@ private fun EntryEditorDialog(
     BasicAlertDialog(onDismissRequest = onDismissRequest, properties = DialogProperties(dismissOnClickOutside = false)) {
         BoxWithConstraints {
             val horizontalPadding = if (maxWidth < 360.dp) 12.dp else 24.dp
-            val short = maxHeight < 320.dp
+            val short = maxHeight < 360.dp
             val verticalPadding = if (short) 8.dp else 24.dp
             val sectionGap = if (short) 4.dp else 16.dp
             Surface(
